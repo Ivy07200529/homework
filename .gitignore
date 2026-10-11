@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+assignment1/experiments/
+assignment1/duel/
+assignment1/report_assets/
