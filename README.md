@@ -3,6 +3,20 @@
 - [作业 0：我的个人协作工作流](ass0/README.md)
 - [作业 1：K 子棋游戏与对抗搜索](assignment1/report.md)
 - [作业 1：详细迭代记录](assignment1/iteration_details.md)
+- [作业 2：手写数字识别——朴素贝叶斯与贝叶斯网络](assignment2/report.md)
+
+## 运行作业 2
+
+安装依赖后，将课程提供的四个 MNIST `.gz` 文件及 `mnist_loader.py` 放在同一数据目录，通过 `--data-dir` 指定该目录。
+
+```bash
+cd assignment2
+python -m pip install -r requirements.txt
+python main.py --data-dir /path/to/mnist
+python -m unittest -v
+```
+
+报告所用评估结果保存在 `assignment2/evaluation/`，图表保存在 `assignment2/figures/`。
 
 ## 运行作业 1
 

@@ -1,0 +1,5 @@
+assignment2-data/
+results/
+.cache/
+__pycache__/
+*.py[cod]
