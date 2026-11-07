@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.mplconfig/
+__MACOSX/
+.DS_Store
+Thumbs.db
+# The generated optimization report duplicates the hand-written report.md.
+/optimization/optimization_report.md
+# Course materials are supplied by the grader and are not submission files.
+glucose_env.py
+sanity_check.py
+Blood Glucose Management Agent (Assignment - 3).pdf

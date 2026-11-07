@@ -1,0 +1,215 @@
+{
+  "training_episodes_per_dataset": 2000,
+  "validation_train_seeds": [
+    10000000,
+    10010000,
+    10020000
+  ],
+  "validation_eval_seeds": [
+    20000000,
+    20001000,
+    20002000
+  ],
+  "validation_eval_episodes": 300,
+  "test_train_seeds": [
+    30000000,
+    30010000,
+    30020000,
+    30030000,
+    30040000,
+    30050000,
+    30060000,
+    30070000,
+    30080000,
+    30090000
+  ],
+  "test_eval_seeds": [
+    40000000,
+    40001000,
+    40002000,
+    40003000,
+    40004000,
+    40005000,
+    40006000,
+    40007000,
+    40008000,
+    40009000
+  ],
+  "test_eval_episodes": 500,
+  "candidate_configs": [
+    {
+      "id": "MB baseline",
+      "family": "mb_base",
+      "kind": "mb",
+      "penalty": 0.0
+    },
+    {
+      "id": "MB penalty=0.25",
+      "family": "mb_penalty",
+      "kind": "mb",
+      "penalty": 0.25
+    },
+    {
+      "id": "MB penalty=1",
+      "family": "mb_penalty",
+      "kind": "mb",
+      "penalty": 1.0
+    },
+    {
+      "id": "MB penalty=4",
+      "family": "mb_penalty",
+      "kind": "mb",
+      "penalty": 4.0
+    },
+    {
+      "id": "Q baseline",
+      "family": "q_base",
+      "kind": "q",
+      "alpha": 0.5,
+      "weight": 0.0,
+      "decay": null,
+      "epochs": 1
+    },
+    {
+      "id": "Q alpha=0.05",
+      "family": "q_stable",
+      "kind": "q",
+      "alpha": 0.05,
+      "weight": 0.0,
+      "decay": null,
+      "epochs": 1
+    },
+    {
+      "id": "Q alpha=0.1",
+      "family": "q_stable",
+      "kind": "q",
+      "alpha": 0.1,
+      "weight": 0.0,
+      "decay": null,
+      "epochs": 1
+    },
+    {
+      "id": "Q alpha=0.2",
+      "family": "q_stable",
+      "kind": "q",
+      "alpha": 0.2,
+      "weight": 0.0,
+      "decay": null,
+      "epochs": 1
+    },
+    {
+      "id": "Q decay=25",
+      "family": "q_stable",
+      "kind": "q",
+      "alpha": 0.5,
+      "weight": 0.0,
+      "decay": 25,
+      "epochs": 1
+    },
+    {
+      "id": "Q decay=100",
+      "family": "q_stable",
+      "kind": "q",
+      "alpha": 0.5,
+      "weight": 0.0,
+      "decay": 100,
+      "epochs": 1
+    },
+    {
+      "id": "CQL alpha=0.05 weight=0.05",
+      "family": "q_cql",
+      "kind": "q",
+      "alpha": 0.05,
+      "weight": 0.05,
+      "decay": null,
+      "epochs": 1
+    },
+    {
+      "id": "CQL alpha=0.05 weight=0.2",
+      "family": "q_cql",
+      "kind": "q",
+      "alpha": 0.05,
+      "weight": 0.2,
+      "decay": null,
+      "epochs": 1
+    },
+    {
+      "id": "CQL alpha=0.1 weight=0.05",
+      "family": "q_cql",
+      "kind": "q",
+      "alpha": 0.1,
+      "weight": 0.05,
+      "decay": null,
+      "epochs": 1
+    },
+    {
+      "id": "CQL alpha=0.1 weight=0.2",
+      "family": "q_cql",
+      "kind": "q",
+      "alpha": 0.1,
+      "weight": 0.2,
+      "decay": null,
+      "epochs": 1
+    },
+    {
+      "id": "CQL alpha=0.2 weight=0.05",
+      "family": "q_cql",
+      "kind": "q",
+      "alpha": 0.2,
+      "weight": 0.05,
+      "decay": null,
+      "epochs": 1
+    },
+    {
+      "id": "CQL alpha=0.2 weight=0.2",
+      "family": "q_cql",
+      "kind": "q",
+      "alpha": 0.2,
+      "weight": 0.2,
+      "decay": null,
+      "epochs": 1
+    },
+    {
+      "id": "Replay alpha=0.05 weight=0",
+      "family": "q_replay",
+      "kind": "q",
+      "alpha": 0.05,
+      "weight": 0.0,
+      "decay": null,
+      "epochs": 5
+    },
+    {
+      "id": "Replay alpha=0.05 weight=0.05",
+      "family": "q_replay",
+      "kind": "q",
+      "alpha": 0.05,
+      "weight": 0.05,
+      "decay": null,
+      "epochs": 5
+    },
+    {
+      "id": "Replay alpha=0.1 weight=0",
+      "family": "q_replay",
+      "kind": "q",
+      "alpha": 0.1,
+      "weight": 0.0,
+      "decay": null,
+      "epochs": 5
+    },
+    {
+      "id": "Replay alpha=0.1 weight=0.05",
+      "family": "q_replay",
+      "kind": "q",
+      "alpha": 0.1,
+      "weight": 0.05,
+      "decay": null,
+      "epochs": 5
+    }
+  ],
+  "selection_rule": "Validation B1 <= route baseline; then maximize mean return. If no feasible family member, retain best return for diagnosis only.",
+  "baseline_sha256": {
+    "model_based.py": "70108ddb0dcc574360fb6d7566498f840ace4c8626b62c2cded9cea24dc881f1",
+    "q_learning.py": "f9a4739f77aed53d0ce8024db759e529e87ea717057f8cdf0ed0bc74348865a5",
+    "main.py": "b13b1e436b8cb9847a37df880ee96b52bd68f2583672849b99ec0b6243260714"
+  }
+}

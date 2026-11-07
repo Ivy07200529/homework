@@ -1,0 +1,207 @@
+{
+  "configs": [
+    {
+      "id": "MB baseline",
+      "family": "mb_base",
+      "kind": "mb",
+      "penalty": 0.0
+    },
+    {
+      "id": "MB penalty=0.25",
+      "family": "mb_penalty",
+      "kind": "mb",
+      "penalty": 0.25
+    },
+    {
+      "id": "Q baseline",
+      "family": "q_base",
+      "kind": "q",
+      "alpha": 0.5,
+      "weight": 0.0,
+      "decay": null,
+      "epochs": 1
+    },
+    {
+      "id": "Q alpha=0.05",
+      "family": "q_stable",
+      "kind": "q",
+      "alpha": 0.05,
+      "weight": 0.0,
+      "decay": null,
+      "epochs": 1
+    },
+    {
+      "id": "CQL alpha=0.05 weight=0.05",
+      "family": "q_cql",
+      "kind": "q",
+      "alpha": 0.05,
+      "weight": 0.05,
+      "decay": null,
+      "epochs": 1
+    },
+    {
+      "id": "Replay alpha=0.05 weight=0",
+      "family": "q_replay",
+      "kind": "q",
+      "alpha": 0.05,
+      "weight": 0.0,
+      "decay": null,
+      "epochs": 5
+    }
+  ],
+  "validation_scores": {
+    "MB baseline": {
+      "mean_return": 89.0398888888888,
+      "return_seed_std": 0.7052356842718418,
+      "b3_time_fraction": 0.6348113217075295,
+      "b1_termination_rate": 0.0033333333333333335
+    },
+    "MB penalty=0.25": {
+      "mean_return": 89.0398888888888,
+      "return_seed_std": 0.7052356842718418,
+      "b3_time_fraction": 0.6348113217075295,
+      "b1_termination_rate": 0.0033333333333333335
+    },
+    "MB penalty=1": {
+      "mean_return": 89.0398888888888,
+      "return_seed_std": 0.7052356842718418,
+      "b3_time_fraction": 0.6348113217075295,
+      "b1_termination_rate": 0.0033333333333333335
+    },
+    "MB penalty=4": {
+      "mean_return": 89.0398888888888,
+      "return_seed_std": 0.7052356842718418,
+      "b3_time_fraction": 0.6348113217075295,
+      "b1_termination_rate": 0.0033333333333333335
+    },
+    "Q baseline": {
+      "mean_return": 76.70799999999993,
+      "return_seed_std": 14.995094412655243,
+      "b3_time_fraction": 0.6345842288911713,
+      "b1_termination_rate": 0.0044444444444444444
+    },
+    "Q alpha=0.05": {
+      "mean_return": 89.0398888888888,
+      "return_seed_std": 0.7052356842718418,
+      "b3_time_fraction": 0.6348113217075295,
+      "b1_termination_rate": 0.0033333333333333335
+    },
+    "Q alpha=0.1": {
+      "mean_return": 89.0398888888888,
+      "return_seed_std": 0.7052356842718418,
+      "b3_time_fraction": 0.6348113217075295,
+      "b1_termination_rate": 0.0033333333333333335
+    },
+    "Q alpha=0.2": {
+      "mean_return": 80.61977777777771,
+      "return_seed_std": 8.612515578656016,
+      "b3_time_fraction": 0.6377280076396544,
+      "b1_termination_rate": 0.0044444444444444444
+    },
+    "Q decay=25": {
+      "mean_return": 89.0398888888888,
+      "return_seed_std": 0.7052356842718418,
+      "b3_time_fraction": 0.6348113217075295,
+      "b1_termination_rate": 0.0033333333333333335
+    },
+    "Q decay=100": {
+      "mean_return": 80.57488888888882,
+      "return_seed_std": 8.551852543509261,
+      "b3_time_fraction": 0.6377224149861641,
+      "b1_termination_rate": 0.0044444444444444444
+    },
+    "CQL alpha=0.05 weight=0.05": {
+      "mean_return": 89.0398888888888,
+      "return_seed_std": 0.7052356842718418,
+      "b3_time_fraction": 0.6348113217075295,
+      "b1_termination_rate": 0.0033333333333333335
+    },
+    "CQL alpha=0.05 weight=0.2": {
+      "mean_return": 89.0398888888888,
+      "return_seed_std": 0.7052356842718418,
+      "b3_time_fraction": 0.6348113217075295,
+      "b1_termination_rate": 0.0033333333333333335
+    },
+    "CQL alpha=0.1 weight=0.05": {
+      "mean_return": 86.83344444444437,
+      "return_seed_std": 3.1797540494218293,
+      "b3_time_fraction": 0.6486194173514215,
+      "b1_termination_rate": 0.0044444444444444444
+    },
+    "CQL alpha=0.1 weight=0.2": {
+      "mean_return": 86.47499999999992,
+      "return_seed_std": 3.7987746416150334,
+      "b3_time_fraction": 0.6482685225697281,
+      "b1_termination_rate": 0.0044444444444444444
+    },
+    "CQL alpha=0.2 weight=0.05": {
+      "mean_return": 80.61977777777771,
+      "return_seed_std": 8.612515578656016,
+      "b3_time_fraction": 0.6377280076396544,
+      "b1_termination_rate": 0.0044444444444444444
+    },
+    "CQL alpha=0.2 weight=0.2": {
+      "mean_return": 78.69611111111107,
+      "return_seed_std": 11.646587370142788,
+      "b3_time_fraction": 0.6525549428703132,
+      "b1_termination_rate": 0.0044444444444444444
+    },
+    "Replay alpha=0.05 weight=0": {
+      "mean_return": 89.0398888888888,
+      "return_seed_std": 0.7052356842718418,
+      "b3_time_fraction": 0.6348113217075295,
+      "b1_termination_rate": 0.0033333333333333335
+    },
+    "Replay alpha=0.05 weight=0.05": {
+      "mean_return": 89.0398888888888,
+      "return_seed_std": 0.7052356842718418,
+      "b3_time_fraction": 0.6348113217075295,
+      "b1_termination_rate": 0.0033333333333333335
+    },
+    "Replay alpha=0.1 weight=0": {
+      "mean_return": 86.83344444444437,
+      "return_seed_std": 3.1797540494218293,
+      "b3_time_fraction": 0.6486194173514215,
+      "b1_termination_rate": 0.0044444444444444444
+    },
+    "Replay alpha=0.1 weight=0.05": {
+      "mean_return": 86.83344444444437,
+      "return_seed_std": 3.1797540494218293,
+      "b3_time_fraction": 0.6486194173514215,
+      "b1_termination_rate": 0.0044444444444444444
+    }
+  },
+  "notes": {
+    "mb_base": {
+      "selected_id": "MB baseline",
+      "validation_risk_filter_passed": true,
+      "diagnostic_only": false
+    },
+    "mb_penalty": {
+      "selected_id": "MB penalty=0.25",
+      "validation_risk_filter_passed": true,
+      "diagnostic_only": false
+    },
+    "q_base": {
+      "selected_id": "Q baseline",
+      "validation_risk_filter_passed": true,
+      "diagnostic_only": false
+    },
+    "q_stable": {
+      "selected_id": "Q alpha=0.05",
+      "validation_risk_filter_passed": true,
+      "diagnostic_only": false
+    },
+    "q_cql": {
+      "selected_id": "CQL alpha=0.05 weight=0.05",
+      "validation_risk_filter_passed": true,
+      "diagnostic_only": false
+    },
+    "q_replay": {
+      "selected_id": "Replay alpha=0.05 weight=0",
+      "validation_risk_filter_passed": true,
+      "diagnostic_only": false
+    }
+  },
+  "recommended_before_test": "Q alpha=0.05"
+}
