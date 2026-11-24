@@ -4,6 +4,19 @@
 - [作业 1：K 子棋游戏与对抗搜索](assignment1/report.md)
 - [作业 1：详细迭代记录](assignment1/iteration_details.md)
 - [作业 2：手写数字识别——朴素贝叶斯与贝叶斯网络](assignment2/report.md)
+- [作业 4：医学数据的分类与回归](assignment4/report.md)
+
+## 运行作业 4
+
+将课程提供的数据放在 `assignment4/assignment4-data/`，安装依赖后运行：
+
+```bash
+cd assignment4
+python -m pip install -r requirements.txt
+python main.py
+```
+
+默认重现课程实验与两轮迭代，保留类型预处理 RBF SVM 和 Ridge 主模型。详细说明见 [assignment4/README.md](assignment4/README.md)。
 
 ## 运行作业 2
 

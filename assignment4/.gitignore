@@ -1,0 +1,29 @@
+# Course inputs and local historical materials
+assignment4-data/
+heart_cleveland.csv
+splits.json
+baselines.py
+*.pdf
+_local_archive/
+tmp/
+__pycache__/
+.venv/
+
+# Intermediate predictions, candidate searches, audit records and caches
+results/*
+!results/tables.md
+!results/optimization/
+!results/iteration2/
+results/optimization/*
+!results/optimization/tables.md
+results/iteration2/*
+!results/iteration2/tables.md
+
+# Superseded working notes
+experiment_plan.md
+iteration2_plan.md
+literature_review.md
+optimization_report.md
+iteration2_report.md
+references.json
+references.bib
