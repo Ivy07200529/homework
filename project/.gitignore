@@ -1,0 +1,7 @@
+/.local/
+/models/
+/outputs/
+/photos/
+/.env
+__pycache__/
+*.pyc

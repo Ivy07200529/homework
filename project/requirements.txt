@@ -1,0 +1,9 @@
+# Supplemental packages for AI4Img. See README for the base environment.
+aesthetic-predictor-v2-5==2024.12.18.1
+transformers==4.49.0
+tokenizers==0.21.4
+huggingface-hub==0.36.0
+safetensors==0.5.3
+accelerate==1.6.0
+regex==2025.11.3
+python-dotenv==1.2.1

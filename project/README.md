@@ -1,0 +1,174 @@
+# PhotoCurator · 照片评分与视觉理解
+
+这个目录提供开发方案中第一个模块的 Python 入口 `assess_photos()`。它接收照片路径，按输入顺序返回可序列化为 JSON 的列表，供选片和 Agent 读取。当前实现采用 **Aesthetic Predictor V2.5** 在本地 CPU 打分，按需调用 **GPT-6 Luna** 提取视觉属性、描述和中文简评。范围到照片分析结果为止，网页、选片、配文与 LangGraph 编排由后续模块接入。
+
+## 在这台电脑上运行
+
+本机已经配好 `AI4Img`、项目依赖、权重和一张公开测试图。打开 Anaconda PowerShell Prompt，进入本目录。后文命令都从 `project` 执行。
+
+```powershell
+conda activate AI4Img
+Set-Location -LiteralPath 'D:\dzp\now\BME1322_AI(BME)\proj\homework\project'
+python -m src.assess .local/sample.jpg --output outputs/sample.json
+Get-Content -Raw -Encoding UTF8 outputs/sample.json
+```
+
+把自己的照片放入 `photos/`，也可以直接传路径。目录会递归扫描 JPG、JPEG、PNG、WebP、BMP、TIF 和 TIFF，按路径排序。中文或带空格的路径用引号包住。
+
+```powershell
+python -m src.assess photos
+python -m src.assess "photos/照片 1.jpg" "photos/照片 2.jpg" --output outputs/pair.json
+```
+
+默认仅本地评分，结果写入 `outputs/assessments.json`。同名结果会被新一轮结果替换，`--output` 可指定本项目 `outputs/` 下的其他 JSON 文件。程序对每张成功的图片另存缓存。想看首次推理时间，请换一张内容不同的照片。
+
+## 启用 GPT-6 Luna
+
+1. 用文本编辑器打开本目录的 `.env`。新克隆的仓库可以先运行 `Copy-Item .env.example .env`，已有该文件时跳过。
+2. 从所用服务商的 API 控制台创建 Key。用 OpenAI 官方服务时，在 [API Keys](https://platform.openai.com/api-keys) 选择项目并创建密钥，确认项目有可用额度和模型权限。把密钥直接填到第一行等号右侧。只填密钥本身，程序会加 `Bearer` 前缀。
+3. 本项目只读这里的 `.env`。官方服务保留下方地址。第三方平台请填写对应的 **API 根地址和它签发的 Key**，核实平台支持 Responses API、图片输入、严格 JSON Schema 和该模型。只支持 Chat Completions 的网关需要单独适配。程序会在根地址后拼接 `/responses`。
+4. 先拿一张图执行带 `--vision` 的命令，检查 `status`、`attributes`、`description`、`explanation` 和 `usage`，确认结果后再处理目录。
+
+```dotenv
+OPENAI_API_KEY=
+OPENAI_BASE_URL=https://api.openai.com/v1
+OPENAI_VISION_MODEL=gpt-6-luna
+```
+
+```powershell
+python -m src.assess .local/sample.jpg --vision --output outputs/vision.json
+Get-Content -Raw -Encoding UTF8 outputs/vision.json
+python -m src.assess photos --vision --output outputs/album.json
+```
+
+**调用与费用**　只有显式启用视觉分析、配置好密钥且没有命中对应短评缓存时，才会向配置的服务商发图。每张图单独请求，按顺序处理。先校正方向，再等比例缩小至最长边 1280 像素，编码为 JPEG，省去原照片 EXIF、路径和本地分数。API 按用量计费。成功响应中的 `usage` 记录本次输入和输出 Token，图片计入输入。缓存命中时 `usage` 为 `null`。按标准未缓存单价粗估，费用为 `（输入 Token × 每百万输入价 + 输出 Token × 每百万输出价）÷ 1000000`。实际费率以服务商账单为准。[官方模型信息](https://developers.openai.com/api/docs/models/gpt-6-luna) · [计费](https://developers.openai.com/api/docs/pricing)
+
+### API 请求格式
+
+程序用 Python `requests` 发送 HTTPS POST。使用官方地址时，目标为 `https://api.openai.com/v1/responses`，请求头包含 `Authorization: Bearer <API_KEY>` 和 `Content-Type: application/json`。下面是便于理解的单字段示意，图片内容已经省略。正常使用只需要填 `.env`，实际完整字段与提示词见 [vlm_model.py](src/models/vlm_model.py)。
+
+```json
+{
+  "model": "gpt-6-luna",
+  "store": false,
+  "input": [{
+    "role": "user",
+    "content": [
+      {"type": "input_text", "text": "请用中文描述照片中可以直接看到的内容。"},
+      {"type": "input_image", "image_url": "data:image/jpeg;base64,<图片编码>", "detail": "auto"}
+    ]
+  }],
+  "text": {
+    "format": {
+      "type": "json_schema",
+      "name": "photo_analysis",
+      "strict": true,
+      "schema": {
+        "type": "object",
+        "properties": {"description": {"type": "string"}},
+        "required": ["description"],
+        "additionalProperties": false
+      }
+    }
+  }
+}
+```
+
+`input_text` 是操作要求，`input_image` 是图片。`text.format` 用 JSON Schema 约定字段、类型和必填项。程序从响应 `output` 中找 `message` 内的 `output_text`，解析 JSON 字符串并用 Pydantic 校验。缺失字段、空文本、额外打分、拒答或未完成响应都按视觉分析失败处理。[快速入门](https://developers.openai.com/api/docs/quickstart) · [图像输入](https://developers.openai.com/api/docs/guides/images-vision) · [结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs)
+
+## 交给 Agent 的接口
+
+```python
+from src.modules.assessment import assess_photos
+
+rows = assess_photos(["photos/001.jpg", "photos/002.jpg"], vision=True)
+state = {"aesthetic_results": rows}
+rankable = [r for r in rows if r["aesthetic_score"] is not None]
+with_descriptions = [r for r in rows if r["status"] == "ok"]
+```
+
+`vision` 默认值为 `False`。调用方传入文件路径列表，CLI 负责把目录展开。函数直接返回 Python 字典列表，写出汇总 JSON 是 CLI 的工作。以下是完整结果的**格式示例**，文字和用量为示意值。
+
+```json
+[
+  {
+    "image_id": "f3f87bb8ab3c26c7ecfd3ac60421d7f32b0503d1d6c5baf8bac42ed93d86351a",
+    "image_path": ".local/sample.jpg",
+    "width": 1546,
+    "height": 1213,
+    "aesthetic_score": 4.5851,
+    "score_model": "aesthetic-predictor-v2-5",
+    "vision_model": "gpt-6-luna",
+    "attributes": {
+      "composition": "centered",
+      "color_style": "natural",
+      "lighting": "daylight",
+      "scene": "outdoors",
+      "mood": "relaxed",
+      "subject": "dog"
+    },
+    "description": "一只白色的狗在草地上。",
+    "explanation": "白色毛发与绿色草地形成鲜明对比，主体突出，背景的枝叶略显杂乱。",
+    "usage": {"input_tokens": 1100, "output_tokens": 150},
+    "cache_hit": {"score": false, "vision": false},
+    "status": "ok",
+    "error": null
+  }
+]
+```
+
+| status | 可用内容 | 调用方处理方式 |
+| --- | --- | --- |
+| `ok` | 分数和视觉结果 | 可参与选片与内容分析 |
+| `score_only` | 本地分数，视觉字段为 null | 本次只请求了评分 |
+| `partial` | 本地分数及 error | 补齐配置或解决 API 错误，再运行同一命令 |
+| `error` | 路径、错误原因、空分数和状态 | 跳过该图，检查文件或权重 |
+
+`image_id` 为原文件字节的 SHA-256。重命名后 ID 相同，重复照片仍各占一条记录。`width` 和 `height` 是校正方向后的尺寸。`attributes` 的六个标签是英文短语，无法判断时提示模型填 `unknown`。`explanation` 是独立看图得到的简评。当前只提供 AP 审美分，暂缺独立技术质量评分和置信度。CLI 在出现 `partial` 或 `error` 时仍写结果，并以退出码 1 提醒调用方检查。
+
+## 架构与运行原理
+
+| 文件或目录 | 职责 |
+| --- | --- |
+| [src/assess.py](src/assess.py) | 解析命令、收集图片、写出 JSON |
+| [src/modules/assessment.py](src/modules/assessment.py) | 校正 EXIF 方向、转 RGB、计算 ID、合并两路结果、管理缓存 |
+| [src/models/aesthetic_model.py](src/models/aesthetic_model.py) | 只加载本地模型，锁内串行 CPU 推理，进程内加载一次 |
+| [src/models/vlm_model.py](src/models/vlm_model.py) | 缩图、请求 GPT、生成 Schema、解析并校验返回值 |
+| [scripts/download_models.py](scripts/download_models.py) | 下载评分头和 SigLIP，支持断点续传、镜像切换和 SHA-256 校验 |
+| [tests/test_assessment.py](tests/test_assessment.py) | 离线模拟 API 和评分器，检查缓存、错误处理和接口 |
+| `models/`、`.local/` | 权重、本机补充依赖、样图及结果缓存 |
+| `photos/`、`outputs/` | 自己的输入照片与生成的结果 |
+
+**评分**　使用官方图像处理器把照片预处理到 384 × 384。SigLIP 视觉编码器提取特征，AP V2.5 将归一化特征送入回归头，保留四位小数。作者使用 1 至 10 的审美标度，程序保留回归值，适合在同批照片中比较排序。网页展示分档建议用自己的照片校准。[AP V2.5](https://github.com/discus0434/aesthetic-predictor-v2-5) · [SigLIP 权重](https://huggingface.co/google/siglip-so400m-patch14-384)
+
+**缓存**　评分按模型和照片内容缓存，短评另外区分服务地址、模型、提示词、Schema 与图片编码版本。成功结果逐张原子写入 `.local/cache/`，失败的请求可以再次执行。更换提示词后只需重新生成短评。手动清理 `.local/cache/vision/` 下的对应缓存后，下次 `--vision` 会重新请求并产生费用。
+
+## 组员首次安装
+
+本机已完成此节。复现使用 Python 3.12，已经装好 PyTorch、torchvision、Pillow、NumPy、Pydantic、requests 等基础包的 `AI4Img` 环境可直接执行下面的命令。空环境先按 [PyTorch 安装说明](https://pytorch.org/get-started/locally/) 安装匹配的 torch 与 torchvision，再安装 `pillow numpy "pydantic>=1.10.17,<3" requests filelock packaging pyyaml tqdm psutil fsspec typing-extensions`。本机实测为 PyTorch 2.11.0、torchvision 0.26.0、Pydantic 1.10.26。
+
+```powershell
+conda activate AI4Img
+python -c "import torch, torchvision; print(torch.__version__, torchvision.__version__)"
+python -m pip install --no-deps --target .local/packages -r requirements.txt
+python scripts/download_models.py
+New-Item -ItemType Directory -Force photos,outputs
+Copy-Item .env.example .env
+python -m unittest discover -s tests -v
+```
+
+`requirements.txt` 只列补充依赖，`src/__init__.py` 在本项目中加载 `.local/packages`。模型文件约 3.52 GB，脚本优先从 ModelScope 获取编码器，下载失败时切换至 Hugging Face，评分头来自作者 GitHub。中断后重跑下载命令即可。校验通过后纯评分可离线执行。Git 忽略 `.env`、权重、样图、照片、输出和本机依赖，仓库中提供空白 `.env.example`。
+
+### 验证与排查
+
+本机 i7-12700H、16 GB 内存，使用 [PyTorch 公开测试图](https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg) 进行真实 CPU 推理。原图重复两次均为 4.5851，内存中施加半径 16 像素的高斯模糊后为 3.4048。一次测试里包含导入、加载和首次评分约 15.8 秒，后续未走结果缓存的推理约 2.1 至 2.5 秒。这里记录单次运行情况，模型效果需在项目照片上另行评估。GPT 侧使用模拟响应测试，真实计费请求需填写 Key 后运行。
+
+| 现象 | 处理 |
+| --- | --- |
+| 找不到模块 | 确认已激活 AI4Img，位于 project 目录，使用 `python -m src.assess` 启动 |
+| 找不到权重或下载中断 | 重跑 `python scripts/download_models.py` |
+| `partial` 提示缺少 Key | 检查项目根目录 `.env` 的第一行以及扩展名 |
+| HTTP 400 / 404 | 确认服务支持图片、严格结构化输出、模型名正确且地址只含一段 `/v1` |
+| HTTP 401 / 403 | 核对服务商、密钥和项目的模型权限 |
+| HTTP 429 | 检查额度和速率限制，再执行原命令 |
+| 只看到缓存没有本次 Token | 检查 `cache_hit.vision`，命中时无需再次调用 API |
