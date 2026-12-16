@@ -1,6 +1,53 @@
 # PhotoCurator · 照片评分、视觉理解与九宫格配文
 
-这个目录提供照片分析和图文导出两个入口。`assess_photos()` 用 **Aesthetic Predictor V2.5** 在本地 CPU 打分，按需调用 **GPT-6 Luna** 提取视觉属性、描述和中文简评。`compose()` 接收已选照片，按指定顺序导出九宫格、九张单图和一段短文。网页、自动选片和 LangGraph 编排待接入。
+这个目录提供照片分析、朋友圈策划和图文导出三个入口。`assess_photos()` 用 **Aesthetic Predictor V2.5** 在本地 CPU 打分，按需调用 **GPT-6 Luna** 提取视觉属性、描述和中文简评。`make_moment()` 根据九张入选照片的文字描述决定顺序和配文。`compose()` 按指定顺序导出九宫格、九张单图和一段短文。网页、自动选片和 LangGraph 编排待接入。
+
+## 只用文字排一条朋友圈
+
+从 `project` 目录运行 [src/moment.py](src/moment.py)。每次输入九个不同 ID 和对应描述，输出一条朋友圈。无需照片文件或照片路径。可用 UTF-8 的 TXT 或 TSV，每行写 ID、一个制表符和英文描述。也可直接传下文的选片 JSON 或九条带描述的评分记录。只有评分时需要补充 `text_by_id`。
+
+已有 NumPy 和项目基础环境时，可以先用词项相似度离线运行。下文的 `input.json` 可直接作为例子。
+
+```powershell
+python -m src.moment input.json --encoder words --out outputs/moment.json
+```
+
+默认使用 OpenAI CLIP ViT-B/32。已有 PyTorch 和 torchvision 时安装官方 CLIP。首次运行会下载权重到 `.local/clip/`，后续可离线复用。CLIP 只编码文字，超出模型上下文的部分会截断。中文标签可优先选 `words`。
+
+```powershell
+python -m pip install "git+https://github.com/openai/CLIP.git"
+python -m src.moment captions.txt --out outputs/moment.json
+```
+
+**排序和分组**　[album.py](src/modules/album.py) 穷举 9! 种顺序，同排、上下左右相邻、阅读顺序连续的相似度权重分别为 1、0.65、0.4。选定顺序后，比较连续分组与整组的相似度差异，每增加一次分界扣 0.04。每段至少两张，最多四段。输出的 `order` 是九个 ID 的发布顺序，`rows` 固定三行，`groups` 可以是 5+4、3+2+4 或整组。所有段落共用一条 `caption`。权重为初始经验值。
+
+**配文**　从标签、英文词及相邻词组、中文连续双字中寻找两张照片共有的细节，优先选择出现次数少、场景有变化的词。用 `focus` 记录建议的线索，用 `evidence` 记录最终文案引用的 ID。两者可以不同。默认本地套用短句，缺少呼应时只写中心图。可通过 `term_labels` 提供译名，例如 `{"blue umbrella":"蓝伞"}`。此入口不设 40 字上限，原来的 `src.compose` 短句接口仍限 40 字。
+
+**可选模型写作**　配置下文的 `.env` 后，加 `--write` 使用 [moment_writer.py](src/models/moment_writer.py)。本地候选未命中时才会向配置的 Responses API 发送编号、文字描述、标签、分组长度与建议的图号，可能产生费用。模型看到的文字可能包含个人信息。网络故障或响应异常会报错，候选均未通过位置检查时回退到本地短句。`source` 标记为 `draft`、`writer` 或 `local`。位置校验覆盖“图五”“第 5 张”等明确编号，内容是否符合实际仍需核对。
+
+### Agent 接口
+
+```python
+from src.moment import make_moment
+from src.modules.album import choose_draft
+
+post = make_moment(state)  # 传 encoder=None 可改用词项相似度
+state["moment"] = post
+# 调整顺序后，只校验已有文案。返回 None 时需要重新配文。
+checked = choose_draft(state["moment"]["order"], [post])
+```
+
+`state` 使用下文的选片格式。选片模块决定九个入选 ID，朋友圈模块保留全部 ID 并重新排序。可选的 `observations` 按 ID 提供同系列 `series`、呼应标签列表 `echo`、开头 `opening`、中心 `pivot` 或收尾 `closing`。可选的 `drafts` 按优先级排列。文案带图号时必须用 `positions` 将 ID 绑定到从 1 开始的位置。还可通过 `adjacent`、`first_row`、`last` 限定相邻的两个 ID、首行的三个 ID 或末图 ID。以下字段可合并到选片对象。
+
+```json
+{
+  "observations": {"A": {"pivot": true}, "B": {"echo": ["黄伞"]}},
+  "drafts": [
+    {"caption": "图五的黄伞，图八里也有。", "evidence": ["A", "B"], "positions": {"A": 5, "B": 8}},
+    {"caption": "又遇见一把黄伞。", "evidence": ["A", "B"]}
+  ]
+}
+```
 
 ## 九宫格和短文案
 
