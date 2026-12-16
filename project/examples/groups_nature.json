@@ -1,0 +1,35 @@
+{
+  "count": 6,
+  "groups": [
+    {
+      "theme": "人物摄影",
+      "count": 2,
+      "filters": {
+        "min_people": 1
+      }
+    },
+    {
+      "theme": "建筑摄影",
+      "count": 2,
+      "filters": {
+        "include": {
+          "scene_types": [
+            "architecture"
+          ]
+        }
+      }
+    },
+    {
+      "theme": "自然风光",
+      "count": 2,
+      "filters": {
+        "include": {
+          "scene_types": [
+            "nature"
+          ]
+        }
+      }
+    }
+  ],
+  "selection_strategy": "balanced"
+}

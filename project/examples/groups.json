@@ -1,0 +1,14 @@
+{
+  "count": 6,
+  "groups": [
+    {"theme": "人物摄影", "count": 2, "filters": {"min_people": 1}},
+    {"theme": "建筑摄影", "count": 2, "filters": {"include": {"scene_types": ["architecture"]}}},
+    {
+      "theme": "意识流摄影",
+      "description": "抽象、朦胧、梦幻、非写实的视觉表达",
+      "count": 2,
+      "filters": {"include": {"photography_style": ["abstract", "dreamlike", "surreal"]}}
+    }
+  ],
+  "selection_strategy": "balanced"
+}

@@ -4,6 +4,7 @@ import io
 import json
 import os
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import Iterable
 
@@ -13,6 +14,34 @@ from src import ROOT
 from src.models import aesthetic_model, vlm_model
 
 CACHE = ROOT / ".local" / "cache"
+
+
+def _color_name(h: int, s: int, v: int) -> str:
+    """Coarse colour names for Pillow HSV channels (0–255)."""
+    if v < 35:
+        return "black"
+    if s < 32:
+        return "white" if v >= 220 else "gray"
+    degrees = h * 360 / 255
+    if 12 <= degrees < 45 and v < 165:
+        return "brown"
+    if (degrees >= 330 or degrees < 12) and v > 190 and s < 145:
+        return "pink"
+    for limit, name in ((15, "red"), (42, "orange"), (70, "yellow"),
+                        (165, "green"), (195, "cyan"), (255, "blue"),
+                        (290, "purple"), (345, "pink")):
+        if degrees < limit:
+            return name
+    return "red"
+
+
+def _dominant_colors(image: Image.Image) -> list[str]:
+    # Sample a fixed grid so histogram size is independent of camera resolution.
+    sample = image.resize((128, 128), Image.Resampling.BOX).convert("HSV")
+    counts = Counter()
+    for pixels, hsv in sample.getcolors(maxcolors=128 * 128):
+        counts[_color_name(*hsv)] += pixels
+    return [name for name, pixels in counts.most_common(3) if pixels >= 128 * 128 * 0.05]
 
 
 def write_json(path: Path, data) -> None:
@@ -54,7 +83,7 @@ def _assess(path: Path, config: vlm_model.VisionConfig | None) -> dict:
         "aesthetic_score": score,
         "score_model": aesthetic_model.MODEL_ID,
         "vision_model": config.model if config else None,
-        "attributes": None,
+        "attributes": {"dominant_colors": _dominant_colors(image)},
         "description": None,
         "explanation": None,
         "usage": None,
@@ -77,7 +106,8 @@ def _assess(path: Path, config: vlm_model.VisionConfig | None) -> dict:
         except vlm_model.VisionError as exc:
             result.update(status="partial", error=str(exc))
         else:
-            result.update(analysis, status="ok")
+            attributes = {**analysis["attributes"], **result["attributes"]}
+            result.update(analysis, status="ok", attributes=attributes)
             result["cache_hit"]["vision"] = vision_hit
             if vision_hit:
                 result["usage"] = None

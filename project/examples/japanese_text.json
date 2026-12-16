@@ -1,0 +1,32 @@
+{
+  "count": 6,
+  "groups": [
+    {
+      "theme": "人物摄影",
+      "count": 2,
+      "filters": {
+        "min_people": 1
+      }
+    },
+    {
+      "theme": "建筑摄影",
+      "count": 2,
+      "filters": {
+        "include": {
+          "scene_types": [
+            "architecture"
+          ]
+        }
+      }
+    },
+    {
+      "theme": "日系清新摄影",
+      "description": "柔和自然光、清淡色彩、通透且有日常生活感的照片",
+      "count": 2,
+      "filters": {
+        "text_requirement": "符合日系清新摄影：柔和自然光、清淡色彩、通透且有日常生活感的照片"
+      }
+    }
+  ],
+  "selection_strategy": "balanced"
+}

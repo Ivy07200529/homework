@@ -1,0 +1,12 @@
+{
+  "count": 4,
+  "theme": "户外旅行",
+  "hard_constraints": {"include": {"environment": ["outdoor"]}},
+  "quotas": [
+    {"name": "含人物", "minimum": 1, "filters": {"min_people": 1}},
+    {"name": "建筑场景", "maximum": 1, "filters": {"include": {"scene_types": ["architecture"]}}}
+  ],
+  "soft_preferences": {"color_style": "warm"},
+  "preferred_keywords": ["阳光"],
+  "selection_strategy": "diversity_first"
+}

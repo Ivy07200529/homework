@@ -1,0 +1,38 @@
+{
+  "count": 6,
+  "groups": [
+    {
+      "theme": "人物摄影",
+      "count": 2,
+      "filters": {
+        "min_people": 1,
+        "text_requirement": "真人是主要拍摄对象或明确的视觉中心，背景行人或点景人物不算。"
+      }
+    },
+    {
+      "theme": "建筑摄影",
+      "count": 2,
+      "filters": {
+        "include": {
+          "scene_types": [
+            "architecture"
+          ]
+        },
+        "text_requirement": "建筑或建筑群是画面主要拍摄对象之一，仅有远处附带建筑不算。"
+      }
+    },
+    {
+      "theme": "自然风光",
+      "count": 2,
+      "filters": {
+        "include": {
+          "scene_types": [
+            "nature"
+          ]
+        },
+        "text_requirement": "山水、植被、天空等自然景观为画面主体，允许少量人造元素或人物点缀。"
+      }
+    }
+  ],
+  "selection_strategy": "balanced"
+}

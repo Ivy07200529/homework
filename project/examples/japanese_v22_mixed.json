@@ -1,0 +1,16 @@
+{
+  "count": 6,
+  "groups": [
+    {"theme": "人物摄影", "count": 2, "filters": {
+      "min_people": 1,
+      "text_requirement": "真人是主要拍摄对象或明确的视觉中心，背景行人或点景人物不算。"
+    }},
+    {"theme": "建筑摄影", "count": 2, "filters": {
+      "include": {"scene_types": ["architecture"]},
+      "text_requirement": "建筑或建筑群是画面主要拍摄对象之一，仅有远处附带建筑不算。"
+    }},
+    {"theme": "日系清新摄影", "count": 2, "semantic_role": "style",
+     "description": "柔和自然光、清淡色彩、通透且有日常生活感的照片",
+     "filters": {"text_requirement": "符合日系清新摄影：柔和自然光、清淡色彩、通透且有日常生活感的照片"}}
+  ]
+}

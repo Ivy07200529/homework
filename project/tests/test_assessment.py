@@ -29,7 +29,14 @@ class AssessmentTest(unittest.TestCase):
         self.config.return_value = vlm_model.VisionConfig("test-only")
         self.post.return_value.status_code = 200
         self.details = {
-            "attributes": {field: "unknown" for field in vlm_model.Attributes.__fields__},
+            "attributes": {
+                "composition": "unknown", "color_style": "unknown", "lighting": "unknown",
+                "scene": "unknown", "mood": "unknown", "subject": "unknown",
+                "objects": [], "people_count": None, "has_visible_face": None,
+                "scene_types": ["unknown"], "photography_style": ["unknown"],
+                "shot_type": "unknown", "environment": "unknown",
+                "time_of_day": "unknown", "visual_elements": ["unknown"],
+            },
             "description": "红色画面",
             "explanation": "红色覆盖整个画面，色调统一。",
         }

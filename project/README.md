@@ -1,6 +1,42 @@
-# PhotoCurator · 照片评分、视觉理解与九宫格配文
+# PhotoCurator · 照片评分、视觉理解、智能选片与九宫格配文
 
-这个目录提供照片分析、朋友圈策划和图文导出三个入口。`assess_photos()` 用 **Aesthetic Predictor V2.5** 在本地 CPU 打分，按需调用 **GPT-6 Luna** 提取视觉属性、描述和中文简评。`make_moment()` 根据九张入选照片的文字描述决定顺序和配文。`compose()` 按指定顺序导出九宫格、九张单图和一段短文。网页、自动选片和 LangGraph 编排待接入。
+这个目录提供照片分析、智能选片、朋友圈策划和图文导出四个入口。`assess_photos()` 用 **Aesthetic Predictor V2.5** 在本地 CPU 打分，按需调用 **GPT-6 Luna** 提取视觉属性、描述和中文简评。智能选片模块结合 Chinese-CLIP、分组约束与可选的 GPT 复核生成选片结果。`make_moment()` 根据九张入选照片的文字描述决定顺序和配文。`compose()` 按指定顺序导出九宫格、九张单图和一段短文。网页和 LangGraph 编排待接入。
+
+## 智能选片
+
+先按下文配置模型和 API，将照片放入 photos/，运行 python -m src.assess photos --vision 生成 outputs/assessments.json。分组优化需要 SciPy ≥ 1.9。
+
+### V2.3 中文选片
+
+在 project 目录运行。第一条交互输入并选片，第二条仅解析，第三条执行可手动修改的预览任务。
+
+```powershell
+python -m src.select --interactive --assessments outputs/assessments.json --only
+python -m src.select --query "选六张，人物、建筑、日系各两张，尽量多样" --parse-only
+python -m src.select --request outputs/selection_v23_preview/request.json --mode vision --assessments outputs/assessments.json --only
+```
+
+也可以用 --query "选四张自然风光，不要有人" 替换 --interactive。中文输入默认 vision，使用 --mode fusion 可关闭图片复核。解析时只提交需求文本，复用 .env 的 OPENAI_TEXT_MODEL 或视觉模型，按服务、模型、提示、结构和原文缓存。分组数量、人物限制、文件名和配额需要能由现有选片引擎表达。解析有疑问时请补充完整需求并重新输入。
+
+默认结果在 outputs/selection_v23，预览在 outputs/selection_v23_preview。request.json 保存任务，parse.json 保存原文与解析用量，后续筛选用量见 text_reviews.json。相同输出目录会复用文件名，可用 --out outputs/run2 另存。Python 可通过 src.modules.request_parser.parse_request(query) 获取任务字典和解析用量，再传给 select_photos 的 request 和 reasoning_mode="vision"。
+
+### V2.2 分组风格评分与按需视觉复核
+
+在项目根目录执行（使用已保存的第一部分相册）：
+
+```powershell
+python -m src.select --assessments outputs/assessments.json --request examples/japanese_v22_mixed.json --mode vision --out outputs/v22_mixed
+```
+
+分组的 semantic_role 默认 required，文字要求必须通过；显式指定 style 时，仅把该组的 text_requirement 用作软偏好，其他筛选和数量要求仍然强制。风格组满足数量不保证风格符合。japanese_v22.json 保留旧人物与建筑标签条件，mixed 版本额外要求主体明确。
+
+fusion 模式用 70% 原匹配度与 30% 文字判断（通过 1，否定 0）融合，不确定时保留原匹配度。vision 模式先求一次自适应解，再复核风格组内初选或原匹配度前 2×配额中未通过文字确认的候选，初选优先，全任务最多 6 项，仅一轮。明确视觉判断取代文字，权重 45%，不确定退回文字方案。以上为实验参数。随机和审美基线不使用软分。
+
+两种模式可产生文字 API 费用；vision 还会把未缓存的候选缩略图（长边最多 1280）和条件发送至 .env 配置的视觉服务。text_reviews.json 记录共享总用量、文字依据及 style_scores 中的初选、复核和融合分。只需文字时使用 fusion。Python 接口 reasoning_mode 同名。
+
+[V2.1 文字复核与日系对照实验](SELECTION_V21.md) · 默认使用本地模式。
+
+第一部分 `assess_photos()` 通过 AP V2.5 在 CPU 打分，可按需请求视觉 API。第二部分 [V2.0 本地选片](SELECTION_V2.md) 读取评分和可选属性，使用 Chinese-CLIP 和本地优化算法，无需再调用 GPT。
 
 ## 只用文字排一条朋友圈
 
@@ -202,7 +238,17 @@ with_descriptions = [r for r in rows if r["status"] == "ok"]
       "lighting": "daylight",
       "scene": "outdoors",
       "mood": "relaxed",
-      "subject": "dog"
+      "subject": "dog",
+      "objects": ["dog", "grass"],
+      "people_count": 0,
+      "has_visible_face": false,
+      "scene_types": ["animal", "nature"],
+      "photography_style": ["realistic"],
+      "shot_type": "medium_shot",
+      "dominant_colors": ["green", "white"],
+      "environment": "outdoor",
+      "time_of_day": "daytime",
+      "visual_elements": ["shadow"]
     },
     "description": "一只白色的狗在草地上。",
     "explanation": "白色毛发与绿色草地形成鲜明对比，主体突出，背景的枝叶略显杂乱。",
@@ -217,11 +263,38 @@ with_descriptions = [r for r in rows if r["status"] == "ok"]
 | status | 可用内容 | 调用方处理方式 |
 | --- | --- | --- |
 | `ok` | 分数和视觉结果 | 可参与选片与内容分析 |
-| `score_only` | 本地分数，视觉字段为 null | 本次只请求了评分 |
-| `partial` | 本地分数及 error | 补齐配置或解决 API 错误，再运行同一命令 |
+| `score_only` | 本地分数及主色 | 本次未请求视觉 API |
+| `partial` | 本地分数、主色及 error | 补齐配置或解决 API 错误，再运行同一命令 |
 | `error` | 路径、错误原因、空分数和状态 | 跳过该图，检查文件或权重 |
 
-`image_id` 为原文件字节的 SHA-256。重命名后 ID 相同，重复照片仍各占一条记录。`width` 和 `height` 是校正方向后的尺寸。`attributes` 的六个标签是英文短语，无法判断时提示模型填 `unknown`。`explanation` 是独立看图得到的简评。当前只提供 AP 审美分，暂缺独立技术质量评分和置信度。CLI 在出现 `partial` 或 `error` 时仍写结果，并以退出码 1 提醒调用方检查。
+`image_id` 为原文件字节的 SHA-256。重命名后 ID 相同，重复照片仍各占一条记录。`width` 和 `height` 是校正方向后的尺寸。`explanation` 是独立看图得到的简评。当前只提供 AP 审美分，暂缺独立技术质量评分和置信度。CLI 在出现 `partial` 或 `error` 时仍写结果，并以退出码 1 提醒调用方检查。
+
+本地按 128×128 采样图的 HSV 色域统计 `attributes.dominant_colors`，按面积降序保留占比至少 5% 的前三种主色。词表为 black、white、gray、brown、red、orange、yellow、green、cyan、blue、purple、pink。未开启视觉分析或请求失败时，`attributes` 也会包含主色；请用 `status == "ok"` 判断视觉分析是否成功。
+
+启用 `--vision` 时，同一次请求返回原有六个英文标签及九个新增字段，合并本地主色后共 16 项属性。另用一至三句中文描述主体、背景和次要元素。场景和风格可多选，景别单选，词表见 [Attributes](src/models/vlm_model.py)。人数和真人面部无法判断时为 `null`，不等于 0 或 false。物体列表不保证穷尽画面；旧 JSON 缺少新字段时按未知处理。
+
+`environment` 区分室内、室外、混合与未知。`time_of_day` 表示画面光照呈现的时段，不是实际拍摄时间；无法区分晨昏时用 twilight。`visual_elements` 可包含倒影、剪影、光斑等，空数组表示未见词表中的元素，["unknown"] 表示无法判断。
+
+新提示词和 Schema 会使用新的视觉缓存。首次重跑旧照片会重新请求视觉 API；不影响本地审美与选片向量缓存。可先单张运行 `python -m src.assess photos/19.jpg --vision --output outputs/vision_v2_19.json`。
+
+## 智能选片第一版
+
+首次在 project 目录执行 `python scripts/download_chinese_clip.py`，下载并校验 OFA-Sys/chinese-clip-vit-base-patch16 到 `models/chinese-clip-vit-base-patch16/`。下载中断可重跑。选片时仅加载本地文件，优先使用 CUDA，否则使用 CPU。
+
+`src/modules/selection.py` 接收 `assess_photos()` 的结果。贪心方法根据 `image_path` 读取原图，用 Chinese-CLIP 编码图片和中文主题。图像特征按 `image_id` 缓存在 `.local/cache/selection/chinese-clip-vit-base-patch16/`。默认权重为审美 0.5、主题匹配 0.3、相似度惩罚 0.2。已有评分结果时可直接读取 JSON，无需再请求视觉 API。
+
+```python
+from src.modules.assessment import assess_photos
+from src.modules.selection import select_photos, random_baseline, aesthetic_top_k
+
+rows = assess_photos(["photos/001.jpg", "photos/002.jpg"], vision=True)
+result = select_photos(rows, query="校园秋日", count=2,
+                       required_ids=[], excluded_terms=["person", "人脸"])
+baseline = aesthetic_top_k(rows, count=2, excluded_terms=["person", "人脸"])
+random_result = random_baseline(rows, count=2, excluded_terms=["person", "人脸"], seed=42)
+```
+
+排除词会在视觉分析的描述和属性标签中做不区分大小写的子串匹配；视觉分析缺失时排除词无法判断，该照片仍可凭审美分和 CLIP 参与选择。没有有效审美分或图片路径的记录会被跳过；硬约束无法满足或合格照片不足时抛出 `ValueError`。随机与 Top-K 基线使用相同的约束，不加载 CLIP。主题为空时贪心方法只平衡审美与多样性。
 
 ## 架构与运行原理
 

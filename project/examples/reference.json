@@ -1,0 +1,8 @@
+{
+  "count": 4,
+  "theme": "山林溪谷",
+  "reference_id": "14.jpg",
+  "hard_constraints": {"required_ids": ["14.jpg"], "excluded_ids": ["04.jpg"]},
+  "selection_strategy": "similarity_first",
+  "similarity_preference": "reference"
+}

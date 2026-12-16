@@ -1,0 +1,202 @@
+"""Validated local selection tasks and three-state eligibility checks."""
+from typing import Literal
+from pydantic.v1 import BaseModel, Field, StrictBool, StrictStr, conint, validator, root_validator
+
+Positive = conint(strict=True, gt=0)
+Natural = conint(strict=True, ge=0)
+TAGS = {"composition", "color_style", "lighting", "scene", "mood", "subject",
+        "objects", "scene_types", "photography_style", "shot_type", "environment",
+        "time_of_day", "visual_elements", "dominant_colors"}
+WEIGHTS = {
+    "balanced": (.35, .50, -.15), "quality_first": (.65, .25, -.10),
+    "relevance_first": (.20, .70, -.10), "diversity_first": (.25, .45, -.30),
+    "similarity_first": (.25, .45, .30), "ignore_similarity": (.40, .60, 0.),
+    "aesthetic_only": (1., 0., 0.),
+}
+
+
+class Schema(BaseModel, extra="forbid"):
+    @validator("*")
+    def nonempty(cls, value):
+        if isinstance(value, list) and any(isinstance(x, str) and not x.strip() for x in value):
+            raise ValueError("列表中不能有空标签或空 ID")
+        return value
+
+
+class Filters(Schema):
+    text_requirement: StrictStr | None = None
+
+    @validator("text_requirement")
+    def check_requirement(cls, value):
+        if value is not None and not value.strip():
+            raise ValueError("文字条件不能为空")
+        return value.strip() if value else None
+
+    orientation: Literal["horizontal", "vertical", "square"] | None = None
+    min_width: Positive | None = None
+    min_height: Positive | None = None
+    people_count: Natural | None = None
+    min_people: Natural | None = None
+    max_people: Natural | None = None
+    has_visible_face: StrictBool | None = None
+    include: dict[str, list[StrictStr]] = Field(default_factory=dict)
+    exclude: dict[str, list[StrictStr]] = Field(default_factory=dict)
+    allowed_ids: list[StrictStr] | None = None
+
+    @root_validator(skip_on_failure=True)
+    def people_range(cls, v):
+        lo = v["min_people"] or 0
+        hi = v["max_people"] if v["max_people"] is not None else float("inf")
+        n = v["people_count"]
+        if lo > hi or (n is not None and not lo <= n <= hi):
+            raise ValueError("人数条件冲突")
+        return v
+
+    @validator("include", "exclude")
+    def check_tags(cls, v):
+        for field, tags in v.items():
+            if field not in TAGS or not tags or any(not t.strip() or t == "unknown" for t in tags):
+                raise ValueError(f"无效属性或标签: {field}")
+        return v
+
+
+class Hard(Filters):
+    required_ids: list[StrictStr] = Field(default_factory=list)
+    excluded_ids: list[StrictStr] = Field(default_factory=list)
+    allow_duplicates: Literal[False] = False
+
+
+class Group(Schema):
+    semantic_role: Literal["required", "style"] = "required"
+    theme: StrictStr
+    description: StrictStr = ""
+    count: Positive
+    filters: Filters
+
+    @root_validator(skip_on_failure=True)
+    def require_style_prompt(cls, values):
+        if values["semantic_role"] == "style" and not values["filters"].text_requirement:
+            raise ValueError("风格组需要 text_requirement 描述风格")
+        return values
+
+    @validator("theme")
+    def named(cls, v):
+        if not v.strip():
+            raise ValueError("分组必须有主题")
+        return v.strip()
+
+    @validator("filters")
+    def evidence(cls, v):
+        if v == Filters():
+            raise ValueError("分组需提供资格条件或 allowed_ids，不能仅凭相似度保证类别")
+        return v
+
+
+class Quota(Schema):
+    name: StrictStr
+    filters: Filters
+    minimum: Natural = 0
+    maximum: Natural | None = None
+
+    @root_validator(skip_on_failure=True)
+    def bounds(cls, v):
+        if v["filters"] == Filters():
+            raise ValueError("配额必须提供判定条件")
+        if v["maximum"] is not None and v["minimum"] > v["maximum"]:
+            raise ValueError("配额下限超过上限")
+        return v
+
+
+class Request(Schema):
+    count: Positive
+    theme: StrictStr = ""
+    groups: list[Group] = Field(default_factory=list)
+    quotas: list[Quota] = Field(default_factory=list)
+    hard_constraints: Hard = Field(default_factory=Hard)
+    soft_preferences: dict[str, StrictStr] = Field(default_factory=dict)
+    preferred_keywords: list[StrictStr] = Field(default_factory=list)
+    negative_themes: list[StrictStr] = Field(default_factory=list)
+    selection_strategy: StrictStr = "balanced"
+    similarity_preference: Literal["diverse", "similar", "ignore", "reference"] | None = None
+    reference_id: StrictStr | None = None
+    seed: Natural = 42
+
+    @root_validator(skip_on_failure=True)
+    def validate_request(cls, v):
+        groups = v["groups"]
+        if groups and sum(g.count for g in groups) != v["count"]:
+            raise ValueError("分组数量之和必须等于 count")
+        for names in ([g.theme for g in groups], [q.name for q in v["quotas"]]):
+            if len(names) != len(set(names)):
+                raise ValueError("组名或配额名称重复")
+        if v["selection_strategy"] not in WEIGHTS:
+            raise ValueError("未知选片策略")
+        if v["similarity_preference"] == "reference" and not v["reference_id"]:
+            raise ValueError("参考图模式需要 reference_id")
+        if v["reference_id"] and v["similarity_preference"] != "reference":
+            raise ValueError("reference_id 仅用于 reference 模式")
+        if set(v["soft_preferences"]) - TAGS:
+            raise ValueError("未知软偏好属性")
+        return v
+
+    def weights(self):
+        a, b, c = WEIGHTS[self.selection_strategy]
+        mode = self.similarity_preference
+        if mode and self.selection_strategy != "aesthetic_only":
+            c = {"ignore": 0., "diverse": -abs(c or .15),
+                 "reference": abs(c or .15), "similar": abs(c or .15)}[mode]
+        return a,b,c
+
+
+def eligibility(row, filters):
+    """All fields must pass. Within a tag field any listed value matches."""
+    attrs = row.get("attributes") or {}
+    failed, unknown = [], []
+    if filters.allowed_ids is not None and row["image_id"] not in filters.allowed_ids:
+        failed.append("allowed_ids")
+    for key in ("width", "height"):
+        target = getattr(filters, "min_" + key)
+        if target and not row.get(key):
+            unknown.append(key)
+        elif target and row[key] < target:
+            failed.append(key)
+    if filters.orientation:
+        w, h = row.get("width"), row.get("height")
+        if not w or not h:
+            unknown.append("orientation")
+        elif filters.orientation != ("square" if w == h else "horizontal" if w > h else "vertical"):
+            failed.append("orientation")
+    for key in ("people_count", "has_visible_face"):
+        want = getattr(filters, key)
+        if want is not None:
+            if attrs.get(key) in (None, "unknown"):
+                unknown.append(key)
+            elif attrs[key] != want:
+                failed.append(key)
+    if filters.min_people is not None or filters.max_people is not None:
+        n = attrs.get("people_count")
+        if type(n) is not int:
+            unknown.append("people_count")
+        elif n < (filters.min_people or 0) or (filters.max_people is not None and n > filters.max_people):
+            failed.append("people_count")
+    for include, rules in [(True, filters.include), (False, filters.exclude)]:
+        for key, tags in rules.items():
+            raw = attrs.get(key)
+            actual = {raw} if isinstance(raw, str) else set(raw or [])
+            actual.discard("unknown")
+            if key == "visual_elements" and raw == []:
+                if include:
+                    failed.append(key)
+            elif not actual:
+                unknown.append(key)
+            elif actual.intersection(tags):
+                if not include:
+                    failed.append(key)
+            elif key == "objects":
+                # Non-exhaustive object lists cannot establish absence.
+                unknown.append(key)
+            elif include:
+                failed.append(key)
+    if failed:
+        return "fail", failed
+    return ("unknown", unknown) if unknown else ("pass", [])

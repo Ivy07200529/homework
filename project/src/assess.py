@@ -27,11 +27,13 @@ def main():
             images.append(path)
     if not images:
         parser.error("目录中没有支持的照片")
-    results = assess_photos(images, vision=args.vision)
+    results = []
+    for index, path in enumerate(images, 1):
+        print(f"[{index}/{len(images)}] {path}", flush=True)
+        result = assess_photos([path], vision=args.vision)[0]
+        results.append(result)
+        print(result["status"], result["aesthetic_score"], result["error"] or "", flush=True)
     write_json(output, results)
-    for result in results:
-        print(result["image_path"], result["status"], result["aesthetic_score"],
-              result["error"] or "")
     print(f"{len(results)} 张照片，结果已保存到 {output}")
     return int(any(r["status"] in ("error", "partial") for r in results))
 
