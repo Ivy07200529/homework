@@ -1,6 +1,56 @@
-# PhotoCurator · 照片评分与视觉理解
+# PhotoCurator · 照片评分、视觉理解与九宫格配文
 
-这个目录提供开发方案中第一个模块的 Python 入口 `assess_photos()`。它接收照片路径，按输入顺序返回可序列化为 JSON 的列表，供选片和 Agent 读取。当前实现采用 **Aesthetic Predictor V2.5** 在本地 CPU 打分，按需调用 **GPT-6 Luna** 提取视觉属性、描述和中文简评。范围到照片分析结果为止，网页、选片、配文与 LangGraph 编排由后续模块接入。
+这个目录提供照片分析和图文导出两个入口。`assess_photos()` 用 **Aesthetic Predictor V2.5** 在本地 CPU 打分，按需调用 **GPT-6 Luna** 提取视觉属性、描述和中文简评。`compose()` 接收已选照片，按指定顺序导出九宫格、九张单图和一段短文。网页、自动选片和 LangGraph 编排待接入。
+
+## 九宫格和短文案
+
+从 `project` 目录运行。排版只需要 Pillow 和中文字体，已有评分结果时可离线使用。把九张选好的照片按展示顺序命名为 `01.jpg` 至 `09.jpg`，放在单独的 `photos/selected/` 目录。按下文说明安装好评分模型后，运行以下命令。
+
+```powershell
+python -m src.assess photos/selected --output outputs/selected.json
+python -m src.compose outputs/selected.json --caption "越过月亮，还有一整片星海。"
+```
+
+直接传入 `src.assess` 的结果列表时，程序按列表顺序排列，图片相对路径从 `project` 解析。默认只评分时用 `--caption` 提供短句。已有逐图描述或标签时可以省略它，由本地规则找共同意象或摘取短句。配文模块不发送图片或调用外部模型。
+
+| 文件 | 用途 |
+| --- | --- |
+| `outputs/post/collage.png` | 1080 × 1080 的无字九宫格，按从左到右、从上到下的顺序排列 |
+| `outputs/post/post.png` | 九宫格下方附一小段文字，方便预览或整张分享 |
+| `outputs/post/tiles/01.jpg` 至 `09.jpg` | 九张 1080 × 1080 单图，按编号上传，第五张在中央 |
+| `outputs/post/caption.txt` | 可复制的 UTF-8 短文，最多 40 字（含标点） |
+
+九宫格要求九个不同的照片 ID，数量不符时会提示重新选择。默认按 EXIF 校正方向后居中裁方，边缘主体可能被裁掉。用 `--fit contain` 可完整保留画面并补边。用 `--layout flow` 可按原比例自动分行，支持其他张数，只导出组图、成图和文字。用 `--font` 指定中文字体文件。重复导出会替换同名结果，换一组照片时可用 `--out outputs/另一组` 单独保存。
+
+### 从选片模块交接
+
+已有本地照片时也可以直接创建如下 `input.json`。把它放在 `project` 下，按实际文件名修改路径，运行 `python -m src.compose input.json`。这种对象格式以 JSON 所在目录为图片路径的起点，可跳过模型安装。示例用短 ID，实际联调沿用评分模块的 `image_id`。
+
+```json
+{
+  "selected_images": ["A", "B", "C", "D", "E", "F", "G", "H", "I"],
+  "aesthetic_results": [
+    {"image_id": "A", "image_path": "photos/selected/01.jpg"},
+    {"image_id": "B", "image_path": "photos/selected/02.jpg"},
+    {"image_id": "C", "image_path": "photos/selected/03.jpg"},
+    {"image_id": "D", "image_path": "photos/selected/04.jpg"},
+    {"image_id": "E", "image_path": "photos/selected/05.jpg"},
+    {"image_id": "F", "image_path": "photos/selected/06.jpg"},
+    {"image_id": "G", "image_path": "photos/selected/07.jpg"},
+    {"image_id": "H", "image_path": "photos/selected/08.jpg"},
+    {"image_id": "I", "image_path": "photos/selected/09.jpg"}
+  ],
+  "text_by_id": {
+    "A": ["长廊", "黄伞"], "B": ["水洼", "黄伞"], "C": ["门口", "黄伞"],
+    "D": ["屋檐"], "E": ["行人"], "F": ["水滴"],
+    "G": ["树影"], "H": ["路灯"], "I": ["窗台"]
+  }
+}
+```
+
+`selected_images` 决定宫格顺序。`aesthetic_results` 可以包含整本相册。`text_by_id` 可提供上游的标签列表或描述句，缺省时读取对应评分行的 `description`。也可在顶层提供 `draft`，如 `{"caption":"长廊、水洼、门口。三次遇见黄伞。","evidence":["A","B","C"]}`。程序校验引用 ID 和字数，内容与照片是否相符仍需核对。`--caption` 优先于 `draft` 和离线生成。
+
+Python 调用方可从 `src.compose` 导入 `compose`，传入上述字典和输出目录。返回值包括 `layout`、`caption`、`evidence`。每张图的坐标按左上角横坐标、纵坐标、宽、高排列，单位为像素。
 
 ## 在这台电脑上运行
 
@@ -131,6 +181,10 @@ with_descriptions = [r for r in rows if r["status"] == "ok"]
 | 文件或目录 | 职责 |
 | --- | --- |
 | [src/assess.py](src/assess.py) | 解析命令、收集图片、写出 JSON |
+| [src/compose.py](src/compose.py) | 接收评分列表或选片结果，按入选顺序关联照片路径与文字 |
+| [src/modules/layout.py](src/modules/layout.py) | 校正方向、排版、导出整图和单图 |
+| [src/modules/caption.py](src/modules/caption.py) | 按主题覆盖率、上下文变化和用户偏好归纳标签，生成短句并检查引用 |
+| [tests/test_compose.py](tests/test_compose.py) 和 [tests/test_caption.py](tests/test_caption.py) | 离线验证宫格顺序、裁切与留边、换图后引用及文字接口 |
 | [src/modules/assessment.py](src/modules/assessment.py) | 校正 EXIF 方向、转 RGB、计算 ID、合并两路结果、管理缓存 |
 | [src/models/aesthetic_model.py](src/models/aesthetic_model.py) | 只加载本地模型，锁内串行 CPU 推理，进程内加载一次 |
 | [src/models/vlm_model.py](src/models/vlm_model.py) | 缩图、请求 GPT、生成 Schema、解析并校验返回值 |
