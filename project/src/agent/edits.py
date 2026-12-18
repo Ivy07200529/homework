@@ -62,12 +62,29 @@ def details(query, previous, failed):
         lines = [
             "待解决的任务" if failed else "最近成功的任务",
             source["query"],
-            f"总计 {req['count']} 张，策略 {req['selection_strategy']}",
+            f"总计 {req['count']} 张，策略 "
+            + ("语义检索，待核对" if req.get("search_only") else req["selection_strategy"]),
         ]
         if scope["start"] or scope["end"]:
             lines.append(f"拍摄日期 {scope['start']} 至 {scope['end']}")
         if scope.get("extra_dates"):
             lines.append("补录 " + ", ".join(scope["extra_dates"]))
+        if scope.get("import_batch"):
+            lines.append(f"仅补录第 {scope['import_batch']} 批")
+        if req.get("avoid_bursts"):
+            lines.append("近似连拍只留一张")
+        if hard["required_ids"]:
+            lines.append(f"已锁定或必选 {len(hard['required_ids'])} 张")
+        if hard["text_requirement"]:
+            lines.append(hard["text_requirement"])
+        if hard.get("max_people") == 0:
+            lines.append("无人")
+        if hard.get("min_people"):
+            lines.append(f"每张至少 {hard['min_people']} 人")
+        lines.extend(
+            f"{q['name']} 下限 {q['minimum']}，上限 {q['maximum'] if q['maximum'] is not None else '不限'}"
+            for q in req["quotas"]
+        )
         if req["theme"]:
             lines.append("主题 " + req["theme"])
         lines.extend(f"{g['theme']} {g['count']} 张" for g in req["groups"])

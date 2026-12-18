@@ -18,6 +18,7 @@ from src.agent.planner import Clarify, Scope, quick_plan, reconcile
 from src.agent.writing import caption_limit, generate
 from src.models.vlm_model import VisionConfig
 from src.modules import assessment, selection_solver
+from src.modules.bursts import close_capture, similar_frames
 from src.modules.request_parser import Plan, response_schema
 
 TRIP = (
@@ -81,6 +82,20 @@ class AgentTests(unittest.TestCase):
             self.assertTrue((Path(result["out"]) / "candidates.jpg").is_file())
             self.assertIn("未确认", result["notes"][0])
         self.api.assert_not_called()
+
+    def test_burst_context_uses_exif_only(self):
+        def row(camera, stamp):
+            return {
+                "metadata": {"camera_model": camera, "captured_at": stamp},
+                "included_by_file_date": "2026-01-01",
+            }
+
+        a = row("A", "2026-01-01T12:01:00")
+        self.assertTrue(close_capture(a, row("A", "2026-01-01T12:02:00")))
+        self.assertFalse(close_capture(a, row("B", "2026-01-01T12:02:00")))
+        self.assertFalse(close_capture(a, row("A", None)))
+        self.assertFalse(close_capture(a, row("A", "2026-01-01T12:30:00")))
+        self.assertFalse(similar_frames(np.arange(256.0), np.arange(256.0)[::-1], nearby=True))
 
     def test_local_privacy_persists_and_unsupported_actions_stop(self):
         for i, q in enumerate(["别上传照片，选2张评分最高的", "换掉最后一张", "文案改得更轻松"]):

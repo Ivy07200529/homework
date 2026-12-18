@@ -99,6 +99,8 @@ def generate(rows, tone, offline, previous=""):
         draft["evidence"] = [records[i]["image_id"] for i in draft["evidence"]]
     except ValueError:
         draft = local_line(rows, limit)
-    if len(draft["caption"]) > limit or draft["caption"].startswith(("画面", "图中", "照片中")):
+    if len(draft["caption"]) > min(limit, 20) or draft["caption"].startswith(
+        ("画面", "图中", "照片中")
+    ):
         draft = local_line(rows, limit)
     return {**draft, "source": "local", "note": note or "本地短句不应用模型文风。"}
