@@ -15,7 +15,7 @@ from PIL import Image
 from src import ROOT
 from src.agent import workflow
 from src.agent.planner import Clarify, Scope, quick_plan, reconcile
-from src.agent.writing import generate
+from src.agent.writing import caption_limit, generate
 from src.models.vlm_model import VisionConfig
 from src.modules import assessment, selection_solver
 from src.modules.request_parser import Plan, response_schema
@@ -417,6 +417,15 @@ class AgentTests(unittest.TestCase):
                     self.assertEqual(r["evidence"], ["image-1"])
                 else:
                     self.assertEqual(r["source"], "local")
+
+    def test_caption_limit_including_fallback(self):
+        self.assertEqual(caption_limit("最多 12 个字"), 12)
+        self.assertEqual(caption_limit("配文十个字以内像朋友聊天"), 10)
+        rows = [{"image_id": "one", "description": "画面中是一把吉他，后面有蓝色的灯光。"}]
+        for n in (1, 2, 5, 10):
+            r = generate(rows, f"不要超过限制，{n}字以内", True)
+            self.assertLessEqual(len(r["caption"]), n)
+            self.assertEqual(r["evidence"], ["one"])
 
     def test_pair_solver_matches_exhaustive_optimum(self):
         rng = np.random.default_rng(42)

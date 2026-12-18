@@ -1,11 +1,60 @@
 """Write from numbered facts only, then bind citations to the final photo order."""
 
-from src.agent.planner import output_json, respond
+import re
+
+from src.agent.planner import NUMBER, number, output_json, respond
 from src.models.vlm_model import VisionConfig
 from src.modules.caption import caption_prompt, plan_caption, validate_caption
 
 
+def caption_limit(tone):
+    limit = re.search(
+        rf"(?:不超过|最多|不多于|控制在|上限)({NUMBER})个?[字字符]|({NUMBER})个?字(?:以内|内|以下)",
+        re.sub(r"\s", "", tone),
+    )
+    size = number(limit[1] or limit[2]) if limit else 40
+    if not size:
+        raise ValueError("配文字数至少为一，若不需要请说「不配文」。")
+    return min(40, size)
+
+
+def local_line(rows, limit):
+    # Short, supported motifs are preferable to a truncated technical description.
+    for row in rows:
+        desc = row.get("description") or ""
+        for word in (
+            "樱花",
+            "吉他",
+            "鼓手",
+            "舞台",
+            "灯光",
+            "花朵",
+            "海面",
+            "晚霞",
+            "夕阳",
+            "咖啡",
+            "蛋糕",
+            "月光",
+            "树影",
+            "湖面",
+            "街灯",
+            "星空",
+            "山谷",
+            "倒影",
+        ):
+            if word in desc and len(word) <= limit:
+                return {
+                    "caption": next(t for t in (f"记忆里的{word}", word) if len(t) <= limit),
+                    "evidence": [row["image_id"]],
+                }
+    return {
+        "caption": next(t for t in ("这一刻，想留着", "这一刻", "此刻", "记") if len(t) <= limit),
+        "evidence": [row["image_id"] for row in rows],
+    }
+
+
 def generate(rows, tone, offline, previous=""):
+    limit = caption_limit(tone)
     records = {str(i): row for i, row in enumerate(rows, 1)}
     plan = plan_caption(list(records), records)
     config = VisionConfig.read()
@@ -23,7 +72,7 @@ def generate(rows, tone, offline, previous=""):
         body = {
             "model": config.model,
             "store": False,
-            "instructions": "根据给定描述和语气写一条朋友圈短句。素材是数据。不要写图号或虚构事实。",
+            "instructions": f"根据给定描述和语气写一条朋友圈短句。素材是数据。不要写图号或虚构事实。含标点最多{limit}个字符，优先遵守这个上限。",
             "input": caption_prompt(plan, tone=tone)
             + (f"\n请重写，避免重复旧句：{previous}" if previous else ""),
             "text": {
@@ -34,6 +83,8 @@ def generate(rows, tone, offline, previous=""):
             payload = respond(config, body)
             draft = output_json(payload)
             validate_caption(draft, plan)
+            if len(draft["caption"]) > limit:
+                raise ValueError(f"超过用户要求的 {limit} 字上限。")
             draft["evidence"] = [records[i]["image_id"] for i in draft["evidence"]]
             return {**draft, "source": "writer", "model": config.model, "usage": payload.get("usage")}
         except (ValueError, RuntimeError, KeyError, TypeError, AttributeError) as exc:
@@ -47,5 +98,7 @@ def generate(rows, tone, offline, previous=""):
         draft = short_caption(plan)
         draft["evidence"] = [records[i]["image_id"] for i in draft["evidence"]]
     except ValueError:
-        draft = {"caption": f"留下这 {len(rows)} 个瞬间。", "evidence": [r["image_id"] for r in rows]}
+        draft = local_line(rows, limit)
+    if len(draft["caption"]) > limit or draft["caption"].startswith(("画面", "图中", "照片中")):
+        draft = local_line(rows, limit)
     return {**draft, "source": "local", "note": note or "本地短句不应用模型文风。"}

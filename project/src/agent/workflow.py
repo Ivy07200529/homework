@@ -29,7 +29,7 @@ from src.agent.language import (
     validate_job,
 )
 from src.agent.planner import NUMBER, Clarify, Job, model_plan, number, quick_plan
-from src.agent.writing import generate
+from src.agent.writing import caption_limit, generate
 from src.assess import EXTENSIONS
 from src.compose import compose
 from src.modules.assessment import assess_photos, write_json
@@ -198,6 +198,8 @@ def plan(s):
             raise ValueError("原图中有人脸或缺少判断依据。请先按「不露脸」条件重新选片。")
         job.request.hard_constraints.has_visible_face = False
     validate_job(job)
+    if job.action in ("caption", "post"):
+        caption_limit(job.tone)
     if any(
         pos < 1 or pos > len(previous.get("ordered", [])) for pos in job.replace + job.keep + job.swap
     ):
@@ -663,6 +665,7 @@ def write(s):
     unchanged = (
         job.action == "post"
         and previous.get("source") == "writer"
+        and len(previous["caption"]) <= caption_limit(job.tone)
         and s["previous"]["job"]["tone"] == job.tone
         and signature(s["previous"]["ordered"]) == signature(s["ordered"])
     )
