@@ -175,6 +175,14 @@ def quick_plan(query, previous, today):
         raise ValueError("同时要求无人和有人，请明确希望有几个人入镜。")
     if q in ("只评分", "只打分", "给所有照片打分"):
         return Job(request=Request(count=1), action="assess")
+    if re.search("九宫格", q) and not re.search("改成|上一|之前|换成|不要|别|不想|不做|不用", q):
+        clean = re.sub(r"(?:给我|帮我)?(?:来个|做个|做一张|来一个|做一个|生成一个|拼成)?九宫格", "", q)
+        if "张" not in clean:
+            clean = "选9张" + clean
+        grid = quick_plan(clean, previous, today)
+        if grid:
+            grid.layout = "grid"
+        return grid
     if previous:
         job = Job.parse_obj(previous)
         job.action = "post" if job.action != "select" else "select"
@@ -593,8 +601,9 @@ def model_plan(query, previous, size, today):
         if old.extra_dates and (job.scope.start, job.scope.end) == (old.start, old.end):
             job.scope.extra_dates = old.extra_dates
             job.scope.import_batch = old.import_batch
-    if NO_CAPTION.search(query) and job.action == "post":
-        job.action = "select"
+    if NO_CAPTION.search(query):
+        if job.action == "post":
+            job.action = "select"
     elif re.search(r"生成.{0,15}(?:文案|配文)|写.{0,10}文案", query) and job.action == "select":
         job.action = "post"
     # Never lose explicit numeric limits when a model omits a constraint.

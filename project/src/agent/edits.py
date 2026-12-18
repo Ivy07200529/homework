@@ -53,6 +53,8 @@ def details(query, previous, failed):
         source = failed or previous
         if not source:
             return "还没有选片任务。"
+        if source.get("planning_failed"):
+            return "规划尚未成功，可重试：" + source["query"]
         job = source["job"]
         req = job["request"]
         scope = job["scope"]

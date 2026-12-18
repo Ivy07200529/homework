@@ -4,7 +4,7 @@ import json
 import os
 import unittest
 from datetime import date, datetime
-from itertools import combinations
+from itertools import combinations, product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -158,6 +158,51 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.turn("选三四张好看的")["status"], "clarify")
         self.assertEqual(self.turn("3张", preview=True)["job"]["request"]["count"], 3)
         self.score.assert_not_called()
+
+    def test_combined_constraints(self):
+        counts = {"一": 1, "3": 3, "４": 4, "十一": 11}
+        orders = {"按评分排序": "score", "按时间排": "time", "": "auto"}
+        for n, orientation, people, order, caption in product(
+            counts,
+            ["横图", "竖图", "横着的", "竖着的"],
+            ["不露脸", "别露正脸", "不要人脸", "无人", "有人", "没人露脸"],
+            orders,
+            ["只选片", "别写文案", "不配文", "文案轻松点"],
+        ):
+            q = f"选{n}张{orientation}，{people}，{order}，{caption}"
+            with self.subTest(query=q):
+                job = quick_plan(q, None, date.today())
+                self.assertEqual(job.request.count, counts[n])
+                self.assertEqual(job.order, orders[order])
+                self.assertEqual(job.action, "post" if caption == "文案轻松点" else "select")
+                hard = job.request.hard_constraints
+                self.assertEqual(hard.orientation, "horizontal" if "横" in orientation else "vertical")
+                if "脸" in people:
+                    self.assertIs(hard.has_visible_face, False)
+                elif people == "无人":
+                    self.assertEqual(hard.max_people, 0)
+                else:
+                    self.assertEqual(hard.min_people, 1)
+
+    def test_timeout_retries_original_and_grid(self):
+        self.assertEqual(
+            self.turn("给我来个九宫格，评分最高的", preview=True)["job"]["request"]["count"], 9
+        )
+        self.assertEqual(self.turn("选3张九宫格", preview=True)["status"], "blocked")
+        self.turn("选1张评分最高的，不配文")
+        q = "帮我找些适合印在明信片上的夏天"
+        retry = quick_plan("选2张评分最高的，不配文", None, date.today())
+        with patch.object(
+            workflow,
+            "model_plan",
+            side_effect=[RuntimeError("ReadTimeout"), (retry, {"planner": "model"})],
+        ) as planner:
+            failed = workflow.run_agent(q, photos=self.photos)
+            self.assertEqual(failed["status"], "blocked")
+            self.assertIn(q, self.turn("当前条件")["message"])
+            result = workflow.run_agent("重试", photos=self.photos)
+            self.assertEqual(len(result["ordered"]), 2)
+            self.assertEqual(planner.call_args.args[0], q)
 
     def test_file_day_only_for_explicit_exceptions(self):
         extra = self.photos / "4.jpg"
@@ -420,6 +465,7 @@ class AgentTests(unittest.TestCase):
 
     def test_caption_limit_including_fallback(self):
         self.assertEqual(caption_limit("最多 12 个字"), 12)
+        self.assertEqual(caption_limit("别超过十个字"), 10)
         self.assertEqual(caption_limit("配文十个字以内像朋友聊天"), 10)
         rows = [{"image_id": "one", "description": "画面中是一把吉他，后面有蓝色的灯光。"}]
         for n in (1, 2, 5, 10):

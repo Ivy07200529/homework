@@ -11,7 +11,7 @@ NO_CAPTION = re.compile(
     r"(?:先)?(?:不需要|不用|不要|别|不)(?:再|给我)?(?:生成|写|加|配)?(?:文案|配文)|只选片"
 )
 NO_FACE = re.compile(
-    r"没人露脸|(?:不许|不能|不要|不想|别|不)(?:有|出现|露出|露|拍到|看到)?(?:任何|清晰的?)?(?:正脸|人脸|脸)"
+    r"没人露脸|(?:不许|不能|不要|不想|别|不)(?:(?:有|出现|露出|露|拍到|看到)(?:任何|清晰的?)?(?:正脸|人脸|脸)|(?:任何|清晰的?)?(?:正脸|人脸))"
 )
 PRIVATE = re.compile(
     r"(?:仅|只)(?:在|用|走)?(?:本地|离线)(?:运行|处理|模式)?|(?:不要|不许|不能|禁止|别|不)(?:把照片|将照片)?(?:上传|联网|上云|发到云端|发给第三方|调用接口|调(?:用)?API)(?:照片|原图|图片)?",
@@ -123,10 +123,9 @@ def validate_job(job):
             or (q.filters.max_people == 0 and hard.min_people)
         ):
             raise ValueError(f"全局人数要求与「{q.name}」冲突，请调整人数。")
-    for field, labels in (("orientation", ("horizontal", "vertical", "square")),):
-        limits = [
-            max((q.minimum for q in task.quotas if getattr(q.filters, field) == label), default=0)
-            for label in labels
-        ]
-        if sum(limits) > task.count:
-            raise ValueError("不同方向的最低张数之和超过了总张数。")
+    limits = [
+        max((q.minimum for q in task.quotas if q.filters.orientation == label), default=0)
+        for label in ("horizontal", "vertical", "square")
+    ]
+    if sum(limits) > task.count:
+        raise ValueError("不同方向的最低张数之和超过了总张数。")

@@ -145,6 +145,8 @@ def plan(s):
     today = datetime.now(SHANGHAI).date()
     query = PRIVATE.sub("", normalize(s["query"])).strip(",。 ")
     check_scope(query)
+    if failed.get("planning_failed") and re.fullmatch("重试|再试一次|重跑|重新执行", query):
+        query = failed["query"]
     if s.get("pending"):
         if re.fullmatch(rf"({NUMBER})张?", query):
             amount = query.removesuffix("张") + "张"
@@ -177,7 +179,16 @@ def plan(s):
         context = (
             failed if failed and re.search("之前|刚才|上次|缺|改成|放宽|同一|这次", query) else previous
         )
-        job, planning = model_plan(query, context.get("job"), len(previous.get("ordered", [])), today)
+        try:
+            job, planning = model_plan(
+                query, context.get("job"), len(previous.get("ordered", [])), today
+            )
+        except RuntimeError as exc:
+            return {
+                "status": "blocked",
+                "message": f"{exc}。计划尚未执行，可说「重试」或「搜3张…」在本地找候选。",
+                "planning": {"planner": "model", "failed_query": query},
+            }
     if DEDUP.search(query):
         job.request.avoid_bursts = True
     if NO_CAPTION.search(query) and job.action == "post":
@@ -927,6 +938,18 @@ def run_agent(
                 write_json(
                     failed_path,
                     {key: report[key] for key in ("album", "job", "message", "out", "query")},
+                )
+            elif (report.get("planning") or {}).get("failed_query"):
+                pending_path.unlink(missing_ok=True)
+                write_json(
+                    failed_path,
+                    {
+                        "album": str(album),
+                        "out": str(out),
+                        "message": report["message"],
+                        "query": report["planning"]["failed_query"],
+                        "planning_failed": True,
+                    },
                 )
             if report["status"] == "clarify":
                 write_json(
