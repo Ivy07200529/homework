@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from src import ROOT
 from src.agent.edits import details as task_details
-from src.agent.language import AMBIGUOUS, DEDUP, check_scope, normalize, validate_job
+from src.agent.language import AMBIGUOUS, DEDUP, NO_CAPTION, NO_FACE, PRIVATE, check_scope, normalize, validate_job
 from src.agent.planner import NUMBER, Clarify, Job, model_plan, number, quick_plan
 from src.agent.writing import generate
 from src.assess import EXTENSIONS
@@ -134,12 +134,12 @@ def plan(s):
         ]
         return {"status": "info", "message": "\n".join(lines)}
     today = datetime.now(SHANGHAI).date()
-    query = normalize(s["query"])
+    query = PRIVATE.sub("",normalize(s["query"])).strip(",。 ")
     check_scope(query)
     if s.get("pending"):
         if re.fullmatch(rf"({NUMBER})张?", query):
             amount = query.removesuffix("张") + "张"
-            original = normalize(s["pending"])
+            original = PRIVATE.sub("",normalize(s["pending"])).strip(",。 ")
             if AMBIGUOUS.search(original):
                 query = AMBIGUOUS.sub(amount, original, count=1)
             else:
@@ -171,6 +171,14 @@ def plan(s):
         job, planning = model_plan(query, context.get("job"), len(previous.get("ordered", [])), today)
     if DEDUP.search(query):
         job.request.avoid_bursts=True
+    if NO_CAPTION.search(query) and job.action=="post":
+        job.action="select"
+    if NO_FACE.search(query):
+        if job.action in ("layout","caption") and not all(
+            (row.get("attributes") or {}).get("has_visible_face") is False for row in previous.get("ordered",[])
+        ):
+            raise ValueError("原图中有人脸或缺少判断依据。请先按「不露脸」条件重新选片。")
+        job.request.hard_constraints.has_visible_face=False
     validate_job(job)
     if any(pos < 1 or pos > len(previous.get("ordered", [])) for pos in job.replace + job.keep + job.swap):
         raise ValueError("图号超出上一轮范围，请按展示顺序指定图号。")
@@ -234,6 +242,8 @@ def scan(s):
         except (OSError, ValueError, Image.DecompressionBombError):
             skipped.append(path.name)
     notes = [f"无法读取 {len(skipped)} 张：{', '.join(skipped[:5])}"] if skipped else []
+    if hard.has_visible_face is False or hard.max_people==0:
+        notes.append("只接纳有明确视觉依据的照片，人脸和人数识别可能出错，分享前请核对原图。")
     if job.request.search_only:
         notes.append(f"本地语义检索「{job.request.theme}」只返回相似候选，未确认内容，可能完全不匹配。请看预览核对。")
     batches=[]
@@ -401,9 +411,8 @@ def select(s):
         raise ValueError("同一张照片不能同时保留和换掉。")
     if removed.intersection(hard.required_ids):
         raise ValueError("要换的照片已锁定。请先说「解除锁定」，或换其他照片。")
-    if removed or job.append:
-        if job.append and task.count<=len(old):
-            raise ValueError("追加照片需要比现有数量更多的名额。")
+    if job.append and task.count<=len(old):
+        raise ValueError("追加照片需要比现有数量更多的名额。")
     if removed:
         if len(old) != task.count:
             raise ValueError("请分两次修改张数和替换照片。")
@@ -702,6 +711,15 @@ def run_agent(
                 info={"query":query,"out":str(out),"album":str(album),"status":"info","message":msg,"trace":[],"notes":[],"ordered":[],"caption":None,"job":None,"groups":{},"reasons":{},"planning":None,"parent":previous.get("out")}
                 write_json(out/"turn.json",info)
                 return info
+            privacy_path=folder/"local_only.json"
+            local_only=bool(PRIVATE.search(query)) or (
+                not fresh and privacy_path.exists() and json.loads(privacy_path.read_text(encoding="utf8"))["album"]==str(album)
+            )
+            if not preview:
+                if local_only:
+                    write_json(privacy_path,{"album":str(album)})
+                elif fresh:
+                    privacy_path.unlink(missing_ok=True)
             state = graph().invoke(
                 {
                     "query": query.strip(),
@@ -709,7 +727,7 @@ def run_agent(
                     "failed": failed,
                     "album": album,
                     "pending": pending,
-                    "offline": offline,
+                    "offline": offline or local_only,
                     "preview": preview,
                     "out": out,
                     "trace": [],
@@ -737,7 +755,7 @@ def run_agent(
                 "groups": groups,
                 "message": state.get("message", ""),
                 "trace": state["trace"],
-                "notes": state["notes"],
+                "notes": (["本会话仅本地处理，不调用外部接口。使用 /new 可开始新任务。"] if local_only else [])+state["notes"],
                 "planning": state.get("planning"),
                 "job": json.loads(job.json()) if job else None,
                 "ordered": state.get("ordered", []),

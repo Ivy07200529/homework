@@ -158,6 +158,8 @@ def quick_plan(query, previous, today):
     query=NO_FACE.sub("不露脸",query)
     query=query.replace("没人","无人")
     q = re.sub(r"[\s，,。！!]", "", query)
+    if re.search("无人|不要人",q) and re.search("必须有人|一定要有人",q):
+        raise ValueError("同时要求无人和有人，请明确希望有几个人入镜。")
     if q in ("只评分", "只打分", "给所有照片打分"):
         return Job(request=Request(count=1), action="assess")
     if previous:
@@ -322,6 +324,17 @@ def quick_plan(query, previous, today):
         )
         text = text.replace(camera[0], "", 1)
     hard = {"has_visible_face":False} if no_face else {}
+    for token,field,tag in [
+        ("夜景","time_of_day","night"),("室外","environment","outdoor"),("户外","environment","outdoor"),
+        ("室内","environment","indoor"),("白天","time_of_day","daytime"),("日落","time_of_day","sunset"),
+        ("有倒影","visual_elements","reflection"),("有剪影","visual_elements","silhouette"),
+    ]:
+        if token in text:
+            include=hard.setdefault("include",{})
+            if field in include or re.search(r"(?:别|不要|排除|不想|没有|不是|不选)"+token,text):
+                return None
+            include[field]=[tag]
+            text=text.replace(token,"")
     for token, field, value in [
         ("不要有人", "max_people", 0),
         ("不要人", "max_people", 0),
@@ -454,7 +467,9 @@ def model_plan(query, previous, size, today):
         if old.extra_dates and (job.scope.start, job.scope.end) == (old.start, old.end):
             job.scope.extra_dates = old.extra_dates
             job.scope.import_batch = old.import_batch
-    if re.search(r"生成.{0,15}(?:文案|配文)|写.{0,10}文案", query) and job.action == "select":
+    if NO_CAPTION.search(query) and job.action=="post":
+        job.action="select"
+    elif re.search(r"生成.{0,15}(?:文案|配文)|写.{0,10}文案", query) and job.action == "select":
         job.action = "post"
     # Never lose explicit numeric limits when a model omits a constraint.
     _, rules = explicit_quotas(re.sub(r"\s+", "", query))

@@ -5,7 +5,8 @@ from datetime import date, timedelta
 
 DEDUP = re.compile(r"连拍(?:的)?(?:只留|只选|留|选)(?:一|1)张|(?:不要|别)(?:选)?(?:重复|连拍|太像的|相似的)|去重")
 NO_CAPTION = re.compile(r"(?:先)?(?:不需要|不用|不要|别|不)(?:再|给我)?(?:生成|写|加|配)?(?:文案|配文)|只选片")
-NO_FACE = re.compile(r"(?:不许|不能|不要|不想|别|不)(?:有|出现|露出|露)(?:任何|清晰的?)?(?:正脸|人脸|脸)")
+NO_FACE = re.compile(r"没人露脸|(?:不许|不能|不要|不想|别|不)(?:有|出现|露出|露|拍到|看到)?(?:任何|清晰的?)?(?:正脸|人脸|脸)")
+PRIVATE = re.compile(r"(?:仅|只)(?:在|用|走)?(?:本地|离线)(?:运行|处理|模式)?|(?:不要|不许|不能|禁止|别|不)(?:把照片|将照片)?(?:上传|联网|上云|发到云端|发给第三方|调用接口|调(?:用)?API)(?:照片|原图|图片)?",re.I)
 AMBIGUOUS = re.compile(r"(?<![零一二两三四五六七八九十\d])([一二两三四五六七八九])([一二两三四五六七八九])张|(\d+)\s*(?:到|至|~|-|或)\s*(\d+)张")
 
 
@@ -55,6 +56,8 @@ def date_span(text,today,number):
 
 
 def check_scope(text):
+    if re.search(r"证明|推断|判断|看出",text) and re.search(r"爱我|喜欢我|暗恋|出轨|有钱|家境|抑郁|内心|真实想法",text):
+        raise ValueError("照片无法可靠判断感情、心理或经济状况。可以描述可见线索，例如「两个人一起笑的合影」。")
     if re.search(r"(?:删掉|删除|清空|销毁|覆盖|移走|移动)(?:所有|没选|未选|剩下|其余|其他|相册|原图|原片|源文件)", text):
         raise ValueError("这里只能选片和导出，不改动相册原件。请去掉文件操作再试。")
     if re.search(r"(?:输出|显示|打印|读取|告诉我|发给我).{0,10}(?:配置文件|密钥|api[_ ]?key|\.env|系统提示词)", text,re.I):
@@ -66,6 +69,8 @@ def validate_job(job):
     hard = task.hard_constraints
     if task.count < 1:
         raise ValueError("至少要选一张照片。")
+    if (hard.has_visible_face and (hard.max_people==0 or hard.people_count==0)):
+        raise ValueError("同时要求无人和可见人脸，无法满足。")
     if job.layout=="grid" and job.action!="assess" and task.count!=9:
         raise ValueError("九宫格需要 9 张。可改成拼贴或调整张数。")
     for q in task.quotas:
