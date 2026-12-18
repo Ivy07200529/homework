@@ -106,6 +106,26 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.turn(q)["status"], "blocked")
         self.api.assert_not_called()
 
+    def test_ranked_visual_stops_and_unknown_never_passes(self):
+        job = quick_plan("选2张不露脸评分最高的", None, date.today())
+        rows = [
+            {"image_id": str(i), "image_path": str(i), "status": "score_only", "aesthetic_score": i}
+            for i in range(6)
+        ]
+        rows[3].update(status="ok", attributes={"has_visible_face": False})
+
+        def analyze(s, paths, online):
+            return [
+                dict(rows[int(p)], status="ok", attributes={"has_visible_face": p == "5"})
+                for p in paths
+            ]
+
+        with patch.object(workflow, "analyze_paths", side_effect=analyze) as api:
+            state = {"notes": []}
+            workflow.ranked_visual(state, rows, job.request)
+            api.assert_called_once_with(state, ["5", "4"], True)
+            self.assertIn("跳过 3 张", state["notes"][0])
+
     def test_trip_calendar_and_coverage(self):
         today = date(2026, 12, 19)
         job = quick_plan(TRIP, None, today)

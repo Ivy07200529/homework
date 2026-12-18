@@ -45,6 +45,8 @@ def number(text):
     if text.isdecimal():
         return int(text)
     text = text.replace("两", "二")
+    if not re.fullmatch(r"[零一二三四五六七八九]|[一二三四五六七八九]?十[一二三四五六七八九]?", text):
+        raise ValueError("数量不明确，请使用阿拉伯数字，例如 12 张。")
     if "十" in text:
         a, b = text.split("十", 1)
         return DIGITS.index(a or "一") * 10 + DIGITS.index(b or "零")
@@ -316,7 +318,10 @@ def quick_plan(query, previous, today):
         if scope.get("start"):
             return None
         if day[2]:
-            d = date(int(day[1] or today.year), int(day[2]), int(day[3]))
+            try:
+                d = date(int(day[1] or today.year), int(day[2]), int(day[3]))
+            except ValueError as exc:
+                raise ValueError("日期无效，请检查年月日。") from exc
         else:
             d = today - timedelta(days=["今天", "昨天", "前天"].index(day[0]))
         scope.update(start=d, end=d)

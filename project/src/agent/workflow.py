@@ -372,6 +372,45 @@ def category_threshold(rows, categories):
     return minimum if len(used) == sum(g.count for g in categories) else 0.0
 
 
+def ranked_visual(s, rows, task):
+    """With pure AP and per-image rules, stop once no unverified item can win."""
+    hard = task.hard_constraints
+
+    def cutoff():
+        scores = {
+            r["image_id"]: r["aesthetic_score"]
+            for r in rows
+            if r.get("image_id") and eligibility(r, hard)[0] == "pass"
+        }
+        return (
+            sorted(scores.values(), reverse=True)[task.count - 1]
+            if len(scores) >= task.count
+            else float("-inf")
+        )
+
+    missing = sorted(
+        (
+            i
+            for i, r in enumerate(rows)
+            if r["status"] == "score_only" and eligibility(r, hard)[0] == "unknown"
+        ),
+        key=lambda i: -rows[i]["aesthetic_score"],
+    )
+    while missing:
+        minimum = cutoff()
+        if rows[missing[0]]["aesthetic_score"] < minimum:
+            s["notes"].append(f"已有足够高分匹配，跳过 {len(missing)} 张不影响结果的视觉请求。")
+            break
+        indices = [i for i in missing[:2] if rows[i]["aesthetic_score"] >= minimum]
+        batch = analyze_paths(s, [rows[i]["image_path"] for i in indices], True)
+        for i, r in zip(indices, batch, strict=True):
+            if r.get("image_id") and r["image_id"] != rows[i]["image_id"]:
+                raise ValueError("扫描后有原图发生变化，请重新选片。")
+            rows[i] = r
+        del missing[: len(indices)]
+    return rows
+
+
 def assess(s):
     job = s["job"]
     task = job.request
@@ -379,7 +418,30 @@ def assess(s):
     filters.extend(g.filters.copy(update={"category": None}) for g in task.groups)
     # Only hard visual constraints and attribute ranking require whole-pool analysis.
     full = bool(any(map(needs_visual, filters)) or task.soft_preferences or task.preferred_keywords)
-    rows = analyze_paths(s, s["paths"], full and not s["offline"])
+    hard = task.hard_constraints
+    ranked = (
+        full
+        and not s["offline"]
+        and task.selection_strategy == "aesthetic_only"
+        and not (
+            task.quotas
+            or task.groups
+            or task.avoid_bursts
+            or task.search_only
+            or job.keep
+            or job.replace
+            or job.append
+            or hard.text_requirement
+            or hard.allowed_ids is not None
+            or hard.excluded_ids
+            or hard.required_ids
+            or task.soft_preferences
+            or task.preferred_keywords
+        )
+    )
+    rows = analyze_paths(s, s["paths"], full and not s["offline"] and not ranked)
+    if ranked:
+        rows = ranked_visual(s, rows, task)
     categories = [group for group in task.groups if group.filters.category not in (None, "不限")]
     if categories and not full and not s["offline"]:
         missing = [r for r in rows if r["status"] == "score_only"]
@@ -391,6 +453,8 @@ def assess(s):
             and task.selection_strategy == "aesthetic_only"
             and not (
                 task.quotas
+                or task.avoid_bursts
+                or job.append
                 or job.replace
                 or job.keep
                 or task.hard_constraints != Hard()
@@ -411,6 +475,10 @@ def assess(s):
             row["included_by_file_date"] = s["file_dates"][row["image_path"]]
     write_json(s["out"] / "assessments.json", rows)
     errors = [r for r in rows if r["status"] in ("error", "partial")]
+    if s["offline"] and (full or categories):
+        unknown = sum(r["status"] == "score_only" for r in rows)
+        if unknown:
+            s["notes"].append(f"{unknown} 张没有视觉缓存，无法用它们确认画面要求。")
     if errors:
         s["notes"].append(f"{len(errors)} 张分析异常，首个原因：{errors[0]['error']}")
     if not any(r.get("image_id") for r in rows):
