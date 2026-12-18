@@ -17,6 +17,7 @@ from langgraph.graph import END, START, StateGraph
 from PIL import Image, ImageDraw, ImageOps
 
 from src import ROOT
+from src.agent.edits import details as task_details
 from src.agent.language import AMBIGUOUS, DEDUP, check_scope, normalize, validate_job
 from src.agent.planner import NUMBER, Clarify, Job, model_plan, number, quick_plan
 from src.agent.writing import generate
@@ -113,6 +114,9 @@ def resume_job(query, failed, previous):
 def plan(s):
     previous = s["previous"]
     failed = s.get("failed") or {}
+    answer=task_details(s["query"],previous,failed)
+    if answer:
+        return {"status":"info","message":answer}
     if re.fullmatch(
         r"(?:请问|查看|打开)?(?:上次的?)?(?:结果|成品|输出|图片|照片|文件|配文)(?:保存|放|存)?(?:在)?(?:哪儿|哪里|哪|什么地方|路径|目录)(?:了|呢)?[？?。]?",
         s["query"],
@@ -168,7 +172,7 @@ def plan(s):
     if DEDUP.search(query):
         job.request.avoid_bursts=True
     validate_job(job)
-    if any(pos < 1 or pos > len(previous.get("ordered", [])) for pos in job.replace + job.keep):
+    if any(pos < 1 or pos > len(previous.get("ordered", [])) for pos in job.replace + job.keep + job.swap):
         raise ValueError("图号超出上一轮范围，请按展示顺序指定图号。")
     if job.action in ("layout", "caption") and not previous.get("ordered"):
         raise ValueError("当前会话还没有入选照片，请先选片。")
@@ -182,6 +186,7 @@ def plan(s):
             old.tone = job.tone
         else:
             old.layout, old.order, old.fit = job.layout, job.order, job.fit
+            old.swap=job.swap
         job = old
     if s.get("progress") and job.action in ("select", "post") and job.request.groups:
         details = "、".join(f"{g.theme} {g.count} 张" for g in job.request.groups)
@@ -394,6 +399,11 @@ def select(s):
     locked = {old[i - 1] for i in job.keep}
     if removed & locked:
         raise ValueError("同一张照片不能同时保留和换掉。")
+    if removed.intersection(hard.required_ids):
+        raise ValueError("要换的照片已锁定。请先说「解除锁定」，或换其他照片。")
+    if removed or job.append:
+        if job.append and task.count<=len(old):
+            raise ValueError("追加照片需要比现有数量更多的名额。")
     if removed:
         if len(old) != task.count:
             raise ValueError("请分两次修改张数和替换照片。")
@@ -402,7 +412,7 @@ def select(s):
     hard.required_ids = list(dict.fromkeys(hard.required_ids + sorted(locked)))
     # Remaining photos are pinned for this swap only. Explicit locks persist.
     job.request = task.copy(deep=True)
-    if removed:
+    if removed or job.append:
         hard.required_ids = list(
             dict.fromkeys(hard.required_ids + [uid for uid in old if uid not in removed])
         )
@@ -428,7 +438,10 @@ def select(s):
             )
         )
     ordered = result["selected_photos"]
-    if removed:
+    if job.append:
+        by_id={r["image_id"]:r for r in ordered}
+        ordered=[by_id[uid] for uid in old]+[r for r in ordered if r["image_id"] not in old]
+    elif removed:
         by_id = {r["image_id"]: r for r in ordered}
         new = iter(r for r in ordered if r["image_id"] not in old)
         ordered = [next(new) if uid in removed else by_id[uid] for uid in old]
@@ -436,9 +449,9 @@ def select(s):
         raise ValueError("选片数量或去重检查失败")
     message=""
     if job.action=="select":
-        if job.order=="score":
+        if job.order=="score" and not removed and not job.append:
             ordered=sorted(ordered,key=lambda r:-r["aesthetic_score"])
-        if job.order=="time":
+        if job.order=="time" and not removed and not job.append:
             if any(not r["metadata"]["captured_at"] for r in ordered):
                 raise ValueError("有入选照片缺少拍摄时间，请改用评分排序。")
             ordered=sorted(ordered,key=lambda r:datetime.fromisoformat(r["metadata"]["captured_at"]).replace(tzinfo=None))
@@ -449,12 +462,27 @@ def select(s):
 
 
 def reuse(s):
-    ordered = s["previous"]["ordered"]
+    ordered = list(s["previous"]["ordered"])
     for row in ordered:
         path = Path(row["image_path"])
         with path.open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != row["image_id"]:
                 raise ValueError(f"{path.name} 内容有变化，请重新选片。")
+    job=s["job"]
+    if job.swap:
+        i,j=(p-1 for p in job.swap)
+        ordered[i],ordered[j]=ordered[j],ordered[i]
+    if job.action=="layout" and s["previous"]["job"]["action"]=="select" and (job.swap or job.order in ("score","time")):
+        if job.order=="score":
+            ordered.sort(key=lambda r:-r["aesthetic_score"])
+        if job.order=="time":
+            if any(not r["metadata"]["captured_at"] for r in ordered):
+                raise ValueError("部分照片缺少拍摄时间，无法按时间排。")
+            ordered.sort(key=lambda r:r["metadata"]["captured_at"])
+        job.action="select"
+        contact_sheet(ordered,s["out"]/"candidates.jpg")
+        write_json(s["out"]/"selection.json",{"selected_ids":[r["image_id"] for r in ordered],"selected_photos":ordered,"source":s["previous"]["out"]})
+        return {"ordered":ordered,"job":job,"message":str(s["out"]/"candidates.jpg")}
     return {"ordered": ordered}
 
 
@@ -471,7 +499,7 @@ def arrange(s):
             if any(r["image_path"] in missing and r["image_id"] not in by_id for r in rows):
                 raise ValueError("入选文件已变化或无法读取，请重新选片。")
             rows = [{**r, **by_id[r["image_id"]]} if r["image_id"] in by_id else r for r in rows]
-    if job.action != "caption" and not job.replace:
+    if job.action != "caption" and not job.replace and not job.append:
         if job.order == "time":
             if any(not r["metadata"]["captured_at"] for r in rows):
                 raise ValueError("有入选照片缺少 EXIF 拍摄时间，请换用其他排序。")
@@ -594,7 +622,7 @@ def route(s):
         return "reuse" if action in ("caption", "layout") else "scan"
     if step == "assess" and action == "assess":
         return END
-    if step == "select" and action == "select":
+    if step in ("select","reuse") and action == "select":
         return END
     return {
         "scan": "assess",
@@ -655,6 +683,25 @@ def run_agent(
                     previous = {}
             out = folder / datetime.now(SHANGHAI).strftime("%Y%m%d_%H%M%S_%f")
             out.mkdir()
+            if re.fullmatch(r"(?:撤销|撤回|回退|回到)(?:刚才的修改|上一步|上一次|上一版|上一轮)?[。！!]?",query.strip()):
+                parent=previous.get("parent")
+                target={}
+                if parent and Path(parent).resolve().parent==folder.resolve():
+                    checkpoint=Path(parent)/"checkpoint.json"
+                    if checkpoint.is_file():
+                        target=json.loads(checkpoint.read_text(encoding="utf8"))
+                if target and target["album"]==str(album):
+                    reuse({"previous":target,"job":Job.parse_obj(target["job"])})
+                    if not preview:
+                        write_json(current,target)
+                        pending_path.unlink(missing_ok=True)
+                        failed_path.unlink(missing_ok=True)
+                    msg=("可恢复至：" if preview else "已恢复上一版，历史文件仍保留。\n")+result_location(target,{})
+                else:
+                    msg="当前会话没有可恢复的上一版。"
+                info={"query":query,"out":str(out),"album":str(album),"status":"info","message":msg,"trace":[],"notes":[],"ordered":[],"caption":None,"job":None,"groups":{},"reasons":{},"planning":None,"parent":previous.get("out")}
+                write_json(out/"turn.json",info)
+                return info
             state = graph().invoke(
                 {
                     "query": query.strip(),
@@ -719,7 +766,7 @@ def run_agent(
                 failed_path.unlink(missing_ok=True)
                 if job.action != "assess":
                     # Authorization to fill a shortage applies to this selection only.
-                    saved_job = dict(report["job"], replace=[], keep=[], fill=0)
+                    saved_job = dict(report["job"], replace=[], keep=[], swap=[], append=False, fill=0)
                     selection = state.get("selection", {})
                     saved = dict(report, job=saved_job)
                     if selection.get("filled"):
@@ -729,6 +776,7 @@ def run_agent(
                             saved_job,
                             request=dict(saved_job["request"], groups=selection["request"]["groups"]),
                         )
+                    write_json(out/"checkpoint.json",saved)
                     write_json(current, saved)
             return report
     except Timeout:

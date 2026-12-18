@@ -257,6 +257,25 @@ class AgentTests(unittest.TestCase):
         Path(result["ordered"][0]["image_path"]).write_bytes(b"changed")
         self.assertEqual(self.turn("换个文案")["status"], "blocked")
 
+    def test_edits_undo_and_append(self):
+        def ids(r):
+            self.assertEqual(r["status"],"ok",r["message"])
+            return [p["image_id"] for p in r["ordered"]]
+        before=ids(self.turn("选2张评分最高的，不配文"))
+        edited=self.turn("锁住第一张，换掉最后一张")
+        changed=ids(edited)
+        self.assertEqual(changed[0],before[0])
+        self.assertNotIn(before[1],changed)
+        self.assertEqual(ids(self.turn("第一张和最后一张换个位置")),changed[::-1])
+        self.assertIn(edited["out"],self.turn("撤销刚才的修改")["message"])
+        self.assertIn("锁定",self.turn("换掉第一张")["message"])
+        self.assertEqual(self.turn("原图在哪儿")["status"],"info")
+        self.assertIn("总计 2 张",self.turn("现在选的是什么条件")["message"])
+        enlarged=ids(self.turn("同样的条件，多选一张"))
+        self.assertEqual(enlarged[:2],changed)
+        self.assertEqual(len(enlarged),3)
+        self.api.assert_not_called()
+
     def test_clarification_and_preview(self):
         self.assertEqual(self.turn("帮我选竖图")["status"], "clarify")
         with patch("src.modules.selection._image_vector", return_value=np.array([1.0, 0.0])):

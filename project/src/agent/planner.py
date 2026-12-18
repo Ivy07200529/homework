@@ -11,6 +11,7 @@ from pydantic.v1 import Field, StrictStr, root_validator
 
 from src import ROOT
 from src.agent.collection import MONTH, calendar_scope, collection_request
+from src.agent.edits import positions as parse_positions
 from src.agent.language import AMBIGUOUS, NO_CAPTION, NO_FACE, DEDUP, normalize, date_span
 from src.models.vlm_model import VisionConfig
 from src.modules.assessment import write_json
@@ -112,6 +113,8 @@ class Job(Schema):
     order: Literal["auto", "time", "score", "selection"] = "auto"
     replace: list[int] = Field(default_factory=list)
     keep: list[int] = Field(default_factory=list)
+    swap: list[int] = Field(default_factory=list)
+    append: bool = False
     fill: int = Field(0, ge=0)
 
 
@@ -160,6 +163,41 @@ def quick_plan(query, previous, today):
     if previous:
         job = Job.parse_obj(previous)
         job.action = "post" if job.action != "select" else "select"
+        if parse_positions(q,job,number,NUMBER):
+            return job
+        job.keep,job.replace=[],[]
+        if q in ("解除锁定","取消锁定","全部解锁"):
+            job.request.hard_constraints.required_ids=[]
+            return job
+        relative=re.fullmatch(rf"(?:同样的条件|条件不变|其他不变)?(再加|增加|多选|少选|减少|减掉)({NUMBER})张",q)
+        if relative:
+            delta=number(relative[2])*(-1 if relative[1] in ("少选","减少","减掉") else 1)
+            n=job.request.count+delta
+            job.append=delta>0
+            if n<=0:
+                raise ValueError("至少需要保留一张照片。")
+            if job.request.groups and len(job.request.groups)>1:
+                from src.modules.selection_request import Group, Filters
+                free=next((g for g in job.request.groups if g.filters.category=="不限"),None)
+                if free:
+                    free.count+=delta
+                    if free.count<0:
+                        raise ValueError("张数不足以保留所有分组，请说明可以减少哪一类。")
+                    if not free.count:
+                        job.request.groups.remove(free)
+                elif delta>0:
+                    job.request.groups.append(Group(theme="同范围补充",count=delta,filters=Filters(category="不限")))
+                else:
+                    raise ValueError("请说明可以减少哪一类。")
+                job.request.count=n
+                job.layout="auto" if job.layout=="grid" else job.layout
+                return Job.parse_obj(job.dict())
+            q=f"改成{n}张"
+        rewrite=re.fullmatch(r"(?:再来一版|重写|重新写|换个)(?:文案|配文)([^张]*)",q)
+        if rewrite:
+            job.action="caption"
+            job.tone=rewrite[1] or job.tone
+            return job
         batch = re.fullmatch(r"(?:补录|导入)(?:的照片)?(?:只用|只要|只选|用)?第("+NUMBER+r")批",q)
         if batch:
             if not job.scope.extra_dates:
