@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from src.modules import selection as clip
-from src.modules.selection_request import Request, WEIGHTS, eligibility
+from src.modules.selection_request import WEIGHTS, Request, eligibility
 from src.modules.selection_solver import greedy, optimize
 
 
@@ -85,6 +85,7 @@ class LocalSelection:
             raise ValueError("风格软评分需要 fusion 或 vision 模式")
         rows, self.skipped = prepare(assessments)
         self.pending, self.problems = [], []
+        self.shortages = {}
         self.rows, self.edges, self.bounds = [], [], []
         self.counts = [g.count for g in t.groups] or [t.count]
         self.labels = [g.theme for g in t.groups] or [t.theme or "all"]
@@ -139,6 +140,8 @@ class LocalSelection:
         for g,label in enumerate(self.labels):
             num = sum(j == g for _, j in self.edges)
             if num < self.counts[g]:
+                if t.groups:
+                    self.shortages[label] = self.counts[g] - num
                 self.problems.append(f"{label}: 需要 {self.counts[g]}，可确认 {num}，缺 {self.counts[g]-num}")
         for q in t.quotas:
             definite, possible = set(), set()
@@ -218,7 +221,7 @@ class LocalSelection:
         self.matches = raw, rel
         return self.matches
 
-    def run(self, method="adaptive", diagnostics=False):
+    def run(self, method="adaptive", diagnostics=False, *, random_group=None):
         t = self.task
         a,b,c = {"adaptive": t.weights(), "fixed_g": WEIGHTS["balanced"],
                  "random": (0.,0.,0.), "top_k": (1.,0.,0.)}[method]
@@ -229,7 +232,7 @@ class LocalSelection:
                       constraints_satisfied=False, unmet_constraints=list(self.problems),
                       selected_ids=[], selected=[], selected_photos=[], pending_reviews=self.pending,
                       skipped=self.skipped, api_usage=self.usage, text_reviews=list(self.reviews.values()),
-                      style_scores=self.style_scores)
+                      style_scores=self.style_scores, group_shortages=self.shortages)
         if self.problems:
             return result
         raw, rel = {}, {}
@@ -241,15 +244,30 @@ class LocalSelection:
         quality = dict(zip(self.pool,normalize(np.array([ap[i] for i in self.pool]))))
         rng = random.Random(t.seed)
         values, refs = {}, {}
+        portraits = set()
         for edge in self.edges:
             i,g = edge
             if reference:
                 refs[i] = float(self.vector(self.rows[i]) @ self.vector(reference))
             values[edge] = (rng.random() if method == "random" else
                             a*quality[i] + b*rel.get(edge,0.) + c*refs.get(i,0.))
+            # A portrait should represent people before incidental pedestrians.
+            if (method == "adaptive" and t.groups and t.groups[g].filters.category == "人物"
+                    and "portrait" in ((self.rows[i].get("attributes") or {}).get("scene_types") or [])):
+                portraits.add(edge)
+                values[edge] += 1.
+            if g == random_group:
+                values[edge] = 0.
         if grouped:
             chosen, scores = optimize(self.edges,self.required,self.counts,self.bounds,
                                       values,self.sims,gamma)
+            if chosen and random_group is not None:
+                # Freeze the confirmed assignments. Only draw from remaining feasible photos.
+                edges = [e for e in self.edges if e in chosen or e[1] == random_group]
+                for edge in edges:
+                    if edge[1] == random_group:
+                        values[edge] = rng.random()
+                chosen, scores = optimize(edges,self.required,self.counts,self.bounds,values,None,0.)
         else:
             chosen, scores = greedy(self.edges,self.required,t.count,values,self.sims,gamma)
         if not chosen:
@@ -276,6 +294,10 @@ class LocalSelection:
             if c:
                 reason += "，鼓励相似" if c>0 else "，抑制重复"
                 reason += f" {c*refs.get(i,sim):+.3f}"
+            if (i,g) in portraits:
+                reason += "，人物主体优先"
+            if g == random_group:
+                reason = "原范围内随机补位，保留全局约束"
             detail = dict(image_id=row["image_id"], image_path=row["image_path"], group=self.labels[g],
                           aesthetic_score=ap[i], quality=float(quality[i]), topic_similarity=raw.get((i,g)),
                           relevance=rel.get((i,g)), similarity=refs.get(i,sim) if c else None,

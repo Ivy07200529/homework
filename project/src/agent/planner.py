@@ -1,0 +1,414 @@
+"""Fast deterministic commands and a structured planner for open-ended requests."""
+
+import json
+import re
+from datetime import date, datetime, timedelta
+from typing import Literal
+
+import requests
+from dotenv import dotenv_values
+from pydantic.v1 import Field, StrictStr, root_validator
+
+from src import ROOT
+from src.agent.collection import MONTH, calendar_scope, collection_request
+from src.models.vlm_model import VisionConfig
+from src.modules.assessment import write_json
+from src.modules.request_parser import PROMPT, Plan, response_schema
+from src.modules.selection_request import Quota, Request, Schema
+from src.modules.text_review import digest
+
+DIGITS = "零一二三四五六七八九"
+NUMBER = r"[0-9]+|[零一二两三四五六七八九十]{1,3}"
+QUOTA = re.compile(rf"(至少|最多|至多|恰好)({NUMBER})张(有人|无人|竖图|横图)")
+QUOTA_FILTERS = {
+    "有人": {"min_people": 1},
+    "无人": {"max_people": 0},
+    "横图": {"orientation": "horizontal"},
+    "竖图": {"orientation": "vertical"},
+}
+
+
+class Clarify(ValueError):
+    """A user answer can complete the current intent."""
+
+
+def number(text):
+    if text.isdecimal():
+        return int(text)
+    text = text.replace("两", "二")
+    if "十" in text:
+        a, b = text.split("十", 1)
+        return DIGITS.index(a or "一") * 10 + DIGITS.index(b or "零")
+    return DIGITS.index(text)
+
+
+class Scope(Schema):
+    start: date | None = None
+    end: date | None = None
+    extra_dates: list[date] = Field(default_factory=list)
+    # Minutes on the camera's wall clock. A wrapping range spans midnight.
+    after: int = Field(0, ge=0, le=1439)
+    before: int = Field(1439, ge=0, le=1439)
+    camera: StrictStr = ""
+    photographer: StrictStr = ""
+    weekend: bool = False
+
+    @root_validator(skip_on_failure=True)
+    def check_dates(cls, values):
+        if values["start"] and values["end"] and values["start"] > values["end"]:
+            raise ValueError("开始日期应早于或等于结束日期")
+        return values
+
+    def accepts(self, meta, file_day=None):
+        device = " ".join(meta[key] or "" for key in ("camera_make", "camera_model"))
+        if self.camera.casefold() not in device.casefold():
+            return False
+        if (
+            self.photographer
+            and self.photographer.casefold() != (meta["photographer"] or "").casefold()
+        ):
+            return False
+        if not (
+            self.weekend
+            or self.start
+            or self.end
+            or self.extra_dates
+            or self.after
+            or self.before != 1439
+        ):
+            return True
+        if not meta["captured_at"]:
+            return (
+                file_day in self.extra_dates
+                and not self.weekend
+                and self.after == 0
+                and self.before == 1439
+            )
+        stamp = datetime.fromisoformat(meta["captured_at"])
+        day, minute = stamp.date(), stamp.hour * 60 + stamp.minute
+        if self.after > self.before:
+            if self.before < minute < self.after:
+                return False
+            if minute <= self.before:
+                day -= timedelta(days=1)
+        elif not self.after <= minute <= self.before:
+            return False
+        if self.weekend and day.weekday() < 5:
+            return False
+        if day in self.extra_dates:
+            return True
+        return not ((self.start and day < self.start) or (self.end and day > self.end))
+
+
+class Job(Schema):
+    request: Request
+    scope: Scope = Field(default_factory=Scope)
+    action: Literal["post", "select", "caption", "layout", "assess"] = "post"
+    tone: StrictStr = "自然、简短"
+    layout: Literal["auto", "flow", "grid"] = "auto"
+    fit: Literal["cover", "contain"] = "cover"
+    order: Literal["auto", "time", "score", "selection"] = "auto"
+    replace: list[int] = Field(default_factory=list)
+    keep: list[int] = Field(default_factory=list)
+    fill: int = Field(0, ge=0)
+
+
+def explicit_quotas(text):
+    limits = {}
+
+    def take(match):
+        kind, amount, label = match.groups()
+        rule = limits.setdefault(label, {"name": label, "filters": QUOTA_FILTERS[label]})
+        limit = number(amount)
+        if kind in ("至少", "恰好"):
+            rule["minimum"] = max(limit, rule.get("minimum", 0))
+        if kind != "至少":
+            rule["maximum"] = min(limit, rule.get("maximum", limit))
+        return ""
+
+    remaining = QUOTA.sub(take, text)
+    return remaining, [Quota.parse_obj(rule) for rule in limits.values()]
+
+
+def quick_plan(query, previous, today):
+    """Only handle commands whose complete meaning can be consumed locally."""
+    q = re.sub(r"[\s，,。！!]", "", query)
+    if q in ("只评分", "只打分", "给所有照片打分"):
+        return Job(request=Request(count=1), action="assess")
+    if previous:
+        job = Job.parse_obj(previous)
+        job.action = "post" if job.action != "select" else "select"
+        if q in ("换一组", "换一批", "全部换掉", "重新选一组"):
+            job.replace = list(range(1, job.request.count + 1))
+            return job
+        match = re.fullmatch(r"(?:只|仅)?(?:把)?(?:文案|配文)(?:改成|换成|写得|改得|再|用)?(.+)", q)
+        if match and not re.search(r"张|换图|选片|排版", q):
+            job.action, job.tone = "caption", match[1]
+            return job
+        if q in ("重写文案", "重新配文", "换个文案", "再写一版", "生成配文"):
+            job.action = "caption"
+            return job
+        if q in ("按时间排序", "按拍摄时间排序", "按评分排序", "按审美分排序"):
+            job.action = "layout"
+            job.order = "time" if "时间" in q else "score"
+            return job
+        if q in ("改成九宫格", "改成拼贴", "改成留白九宫格"):
+            job.action = "layout"
+            job.layout = "grid" if "九宫格" in q else "flow"
+            job.fit = "contain" if "留白" in q else "cover"
+            return job
+        match = re.fullmatch(rf"(?:改成|改为|改选|换成|只要|只选)({NUMBER})张", q)
+        if match:
+            job.request.count = number(match[1])
+            if len(job.request.groups) > 1:
+                raise Clarify("原任务有多个分组，请说明每组各选几张。")
+            if job.request.groups and len(job.request.groups) == 1:
+                job.request.groups[0].count = job.request.count
+            if job.layout == "grid" and job.request.count != 9:
+                job.layout = "auto"
+            return Job.parse_obj(job.dict())
+        match = re.fullmatch(rf"(?:把)?(换掉|去掉|替换|保留|锁定)?第({NUMBER})张(换掉|替换|不要了)?", q)
+        if match and (match[1] or match[3]):
+            positions = job.keep if match[1] in ("保留", "锁定") else job.replace
+            positions.append(number(match[2]))
+            return job
+
+    count = re.search(rf"({NUMBER})张", q)
+    if not count:
+        if re.fullmatch(
+            r"(?:请)?(?:帮我)?(?:选|挑|选择|挑选)(?:出|一些|几张)?(?:照片|图片|竖图|横图)?", q
+        ):
+            raise Clarify("想选几张？例如回复「4张」。")
+        return None
+    if q[: count.start()].endswith(("至少", "至多", "最多", "第")):
+        return None
+    n = number(count[1])
+    collection = collection_request(query, n, today)
+    if collection:
+        return Job.parse_obj(collection)
+    text = q[: count.start()] + q[count.end() :]
+    tone = "自然、简短"
+    tone_match = re.search(r"(?:配文|文案)(?:要|用|写得|像)?([^张]{1,60})$", text)
+    if tone_match and not re.search(
+        r"排序|不要人|选片|竖图|横图|多样|重选|拍摄|尼康|佳能|相机|今天|昨天", tone_match[1]
+    ):
+        tone = tone_match[1]
+        text = text[: tone_match.start()]
+    order = "auto"
+    if "按时间排序" in text or "按拍摄时间排序" in text:
+        order = "time"
+        text = text.replace("按时间排序", "").replace("按拍摄时间排序", "")
+    text, quotas = explicit_quotas(text)
+    scope = calendar_scope(text, today)
+    if scope and not scope.get("extra_dates"):
+        text = MONTH.sub("", text)
+    if "周末" in text:
+        scope["weekend"] = True
+        text = text.replace("周末", "")
+    day = re.search(r"(?:(\d{4})[年/.-])?(\d{1,2})[月/.-](\d{1,2})[日号]?|今天|昨天|前天", text)
+    if day:
+        if scope.get("start"):
+            return None
+        if day[2]:
+            d = date(int(day[1] or today.year), int(day[2]), int(day[3]))
+        else:
+            d = today - timedelta(days=["今天", "昨天", "前天"].index(day[0]))
+        scope.update(start=d, end=d)
+        text = text.replace(day[0], "", 1)
+    clock = re.search(
+        rf"(上午|下午|晚上|中午|凌晨)?({NUMBER})(?:[:：](\d\d)|点(半|\d{{1,2}}分?)?)(左右|附近|前后)?",
+        text,
+    )
+    if clock:
+        h = number(clock[2])
+        minutes = 30 if clock[4] == "半" else int((clock[3] or clock[4] or "0").rstrip("分"))
+        if h > 23 or minutes > 59:
+            raise ValueError("请使用有效的拍摄时间")
+        if clock[1] in ("下午", "晚上", "中午") and h < 12:
+            h += 12
+        if clock[1] == "凌晨" and h == 12:
+            h = 0
+        center = h * 60 + minutes
+        radius = 30 if clock[5] else 0
+        scope.update(after=(center - radius) % 1440, before=(center + radius) % 1440)
+        if center < radius and day:
+            scope.update(start=d - timedelta(days=1), end=d - timedelta(days=1))
+        text = text.replace(clock[0], "", 1)
+    camera = re.search("尼康|佳能|索尼|nikon|canon|sony|iphone|富士", text, re.IGNORECASE)
+    if camera:
+        scope["camera"] = {"尼康": "Nikon", "佳能": "Canon", "索尼": "Sony", "富士": "Fujifilm"}.get(
+            camera[0], camera[0]
+        )
+        text = text.replace(camera[0], "", 1)
+    hard = {}
+    for token, field, value in [
+        ("不要有人", "max_people", 0),
+        ("不要人", "max_people", 0),
+        ("无人", "max_people", 0),
+        ("有人", "min_people", 1),
+        ("不露脸", "has_visible_face", False),
+        ("竖图", "orientation", "vertical"),
+        ("横图", "orientation", "horizontal"),
+        ("竖版", "orientation", "vertical"),
+        ("横版", "orientation", "horizontal"),
+    ]:
+        if token in text:
+            if field in hard and hard[field] != value:
+                return None
+            hard[field] = value
+            text = text.replace(token, "")
+    strategy = "balanced"
+    for token, name in [
+        ("审美最高", "aesthetic_only"),
+        ("分数最高", "aesthetic_only"),
+        ("评分最高", "aesthetic_only"),
+        ("最好看", "quality_first"),
+        ("尽量多样", "diversity_first"),
+        ("多样性优先", "diversity_first"),
+    ]:
+        if token in text:
+            text = text.replace(token, "")
+            strategy = name
+    just_select = "只选片" in text or "不配文" in text
+    text = re.sub(
+        r"只选片|不配文|帮我|请|从|里面|相机|拍摄|拍的|拍|用|选出|挑选|选择|挑|选|照片|图片|的|里|给我|发朋友圈",
+        "",
+        text,
+    )
+    if text:
+        return None
+    return Job(
+        request=Request(count=n, hard_constraints=hard, selection_strategy=strategy, quotas=quotas),
+        tone=tone,
+        order=order,
+        scope=Scope(**scope),
+        action="select" if just_select else "post",
+    )
+
+
+GUIDE = """
+用日期范围筛选整次活动，绝不让单图文字判断日期、旅行归属、审美质量或代表性。
+用户同时给出月份和误标日期时，scope.start/end 表示原月份，额外日期由本地程序处理。
+当要求不同照片分别覆盖普通题材且张数足够，用 groups 为每个题材分配一张，多余位置使用 category=不限。
+「吃的喝的」有足够名额时分为食物、饮品两类。常规题材优先用 category，不重复写 scene 或 text_requirement。
+带人物用 category=人物，优先人像。要求背景人物也计入时用 min_people=1。具体人物身份或菜品等细节不能简化为普通题材。
+无类别填 null。允许同一张满足多个要求时用 quotas。禁止自创“旅行氛围”等必选组。
+明确要求生成文案时必须选择 post。补缺、重试需保留原总张数、时间、题材和文案要求。
+“至少两张有人”只设置 quotas minimum=2 min_people=1，不需要分组，不要求人物是主体。
+尽量多样仅调整策略，禁止将多样性设为逐图硬性文字条件。
+你是照片应用的任务规划器。输入包含今天、当前已确认任务、用户新要求和上一轮展示数量。
+新任务从头规划，追问则仅修改相关条件并返回完整任务。若要求不明确，在 questions 里反问。
+只评分用 assess，仅选图用 select，完整成品用 post。只改文案用 caption，只重排用 layout。
+换掉/保留上一轮第几张用 replace/keep 的一基序号，不能当文件名。换图时其余图固定。
+tone 填配文要求。layout 为 auto、flow 或 grid，grid 只适用九张。order 为 auto、time、score 或 selection。
+用 scope 单独记录拍摄元数据，不把时间和设备写成视觉条件。start/end 为相机当地日期 YYYY-MM-DD，
+未知填 null。weekend 表示仅限周六周日拍摄，默认 false。after/before 为当地午夜起的分钟数，默认 0/1439，左右按正负30分钟。品牌转英文。
+只有明确摄影师署名才填 photographer，未知字符串填空。无法从照片确定真实城市、私人关系或摄影者身份时
+在 questions 要求提供可判断的条件。不要用画面光线推断时间。不要擅自放宽硬条件。
+"""
+
+
+def model_plan(query, previous, size, today):
+    schema = response_schema(agent=True)
+    schema["properties"].update(
+        {
+            "action": {"type": "string", "enum": ["post", "select", "layout", "caption", "assess"]},
+            "tone": {"type": "string"},
+            "layout": {"type": "string", "enum": ["auto", "flow", "grid"]},
+            "fit": {"type": "string", "enum": ["cover", "contain"]},
+            "order": {"type": "string", "enum": ["auto", "time", "score", "selection"]},
+            "replace": {"type": "array", "items": {"type": "integer"}},
+            "keep": {"type": "array", "items": {"type": "integer"}},
+            "scope": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "start": {"type": ["string", "null"]},
+                    "end": {"type": ["string", "null"]},
+                    "after": {"type": "integer"},
+                    "before": {"type": "integer"},
+                    "camera": {"type": "string"},
+                    "photographer": {"type": "string"},
+                    "weekend": {"type": "boolean"},
+                },
+                "required": [k for k in Scope.__fields__ if k != "extra_dates"],
+            },
+        }
+    )
+    schema["required"] = list(schema["properties"])
+    config = VisionConfig.read()
+    model = dotenv_values(ROOT / ".env").get("OPENAI_TEXT_MODEL") or config.model
+    message = json.dumps(
+        {"today": str(today), "previous": previous, "display_count": size, "query": query},
+        ensure_ascii=False,
+    )
+    body = {
+        "model": model,
+        "store": False,
+        "instructions": PROMPT + GUIDE,
+        "input": message,
+        "text": {
+            "format": {"type": "json_schema", "name": "agent_job", "strict": True, "schema": schema}
+        },
+    }
+    cache = ROOT / ".local/cache/agent_plans" / (digest([config.base_url, body]) + ".json")
+    if cache.is_file():
+        return Job.parse_raw(cache.read_text(encoding="utf8")), {"planner": "cache"}
+    if not config.key:
+        raise ValueError("复杂需求需要配置 OPENAI_API_KEY，也可以直接输入“选4张”。")
+    payload = respond(config, body)
+    data = output_json(payload)
+    selection = Plan.parse_obj({key: data.pop(key) for key in Plan.__fields__})
+    if selection.questions:
+        raise Clarify("；".join(selection.questions))
+    job = Job(request=selection.convert(), **data)
+    dates = calendar_scope(query, today)
+    if dates and (dates.get("extra_dates") or not (job.scope.start or job.scope.end)):
+        job.scope = Scope.parse_obj({**job.scope.dict(), **dates})
+    elif (
+        previous
+        and not dates
+        and re.search(r"上次|之前|改为|改成|改一下|这次旅行|继续|换掉|保留", query)
+    ):
+        old = Job.parse_obj(previous).scope
+        if old.extra_dates and (job.scope.start, job.scope.end) == (old.start, old.end):
+            job.scope.extra_dates = old.extra_dates
+    if re.search(r"生成.{0,15}(?:文案|配文)|写.{0,10}文案", query) and job.action == "select":
+        job.action = "post"
+    # Never lose explicit numeric limits when a model omits a constraint.
+    _, rules = explicit_quotas(re.sub(r"\s+", "", query))
+    for rule in rules:
+        job.request.quotas = [q for q in job.request.quotas if q.filters != rule.filters]
+        job.request.quotas.append(rule)
+    job = Job.parse_obj(job.dict())
+    write_json(cache, json.loads(job.json()))
+    return job, {"planner": "model", "usage": payload.get("usage")}
+
+
+def respond(config, body):
+    try:
+        response = requests.post(
+            config.base_url + "/responses",
+            json=body,
+            timeout=(10, 100),
+            headers={"Authorization": "Bearer " + config.key},
+            allow_redirects=False,
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError(f"模型连接失败 ({type(exc).__name__})") from None
+    if response.status_code != 200:
+        raise RuntimeError(f"模型接口 HTTP {response.status_code}，请检查配置及额度")
+    return response.json()
+
+
+def output_json(payload):
+    if payload.get("status") != "completed":
+        raise ValueError("模型未完成请求")
+    text = "".join(
+        part["text"]
+        for msg in payload["output"]
+        if msg["type"] == "message"
+        for part in msg["content"]
+        if part["type"] == "output_text"
+    )
+    return json.loads(text)

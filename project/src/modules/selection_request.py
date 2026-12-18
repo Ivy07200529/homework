@@ -1,6 +1,15 @@
 """Validated local selection tasks and three-state eligibility checks."""
 from typing import Literal
-from pydantic.v1 import BaseModel, Field, StrictBool, StrictStr, conint, validator, root_validator
+
+from pydantic.v1 import (
+    BaseModel,
+    Field,
+    StrictBool,
+    StrictStr,
+    conint,
+    root_validator,
+    validator,
+)
 
 Positive = conint(strict=True, gt=0)
 Natural = conint(strict=True, ge=0)
@@ -23,7 +32,11 @@ class Schema(BaseModel, extra="forbid"):
         return value
 
 
+Category = Literal["樱花", "食物", "饮品", "人物", "建筑", "动物", "街景", "风景", "不限"]
+
+
 class Filters(Schema):
+    category: Category | None = None
     text_requirement: StrictStr | None = None
 
     @validator("text_requirement")
@@ -148,10 +161,44 @@ class Request(Schema):
         return a,b,c
 
 
+def category_match(row, category):
+    """Use existing facts for concrete subjects. Unknown labels are not affirmative evidence."""
+    if category == "不限":
+        return True
+    attrs = row.get("attributes") or {}
+    if category == "人物":
+        people = attrs.get("people_count")
+        return people > 0 if type(people) is int else None
+    scenes = set(attrs.get("scene_types") or [])
+    if not scenes and not row.get("description") and not attrs.get("objects"):
+        return None
+    subject = (attrs.get("subject") or "").lower().replace(" ", "_")
+    objects = {s.lower().replace(" ", "_") for s in attrs.get("objects") or []}
+    description = row.get("description") or ""
+    if category == "樱花":
+        return ("樱花" in description or "cherry_blossom" in subject or
+                any("cherry_blossom" in obj or "sakura" in obj for obj in objects))
+    if category in ("食物", "饮品"):
+        beverage = bool(set(subject.split("_")) & {
+            "coffee", "drink", "cocktail", "beverage", "juice", "latte", "tea", "milkshake", "beer", "wine"})
+        if not beverage and "food" in scenes:
+            beverage = any(word in description[:30] for word in (
+                "一杯饮品", "一杯饮料", "一杯鸡尾酒", "一杯咖啡", "一杯果汁", "一杯奶茶", "一杯啤酒"))
+        return beverage if category == "饮品" else "food" in scenes and not beverage
+    return bool(scenes.intersection({"建筑":{"architecture"}, "动物":{"animal"},
+                                     "街景":{"street"}, "风景":{"nature","landscape"}}[category]))
+
+
 def eligibility(row, filters):
     """All fields must pass. Within a tag field any listed value matches."""
     attrs = row.get("attributes") or {}
     failed, unknown = [], []
+    if filters.category:
+        match = category_match(row, filters.category)
+        if match is None:
+            unknown.append(filters.category)
+        elif not match:
+            failed.append(filters.category)
     if filters.allowed_ids is not None and row["image_id"] not in filters.allowed_ids:
         failed.append("allowed_ids")
     for key in ("width", "height"):

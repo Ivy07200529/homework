@@ -12,6 +12,7 @@ from PIL import Image, ImageOps
 
 from src import ROOT
 from src.models import aesthetic_model, vlm_model
+from src.modules.metadata import metadata
 
 CACHE = ROOT / ".local" / "cache"
 
@@ -65,25 +66,39 @@ def _cached(path, compute):
         return value, False
 
 
-def _assess(path: Path, config: vlm_model.VisionConfig | None) -> dict:
+def _assess(path: Path, config: vlm_model.VisionConfig | None, cache_only=False) -> dict:
     data = path.read_bytes()
     image_id = hashlib.sha256(data).hexdigest()
-    with Image.open(io.BytesIO(data)) as source:
-        image = ImageOps.exif_transpose(source).convert("RGB")
+    image = None
+
+    def pixels():
+        nonlocal image
+        if image is None:
+            with Image.open(io.BytesIO(data)) as source:
+                image = ImageOps.exif_transpose(source).convert("RGB")
+        return image
+
+    def local_facts():
+        with Image.open(io.BytesIO(data)) as source:
+            return {"metadata": metadata(source), "width": pixels().width,
+                    "height": pixels().height, "dominant_colors": _dominant_colors(pixels())}
+
+    facts, _ = _cached(CACHE / "facts_v1" / f"{image_id}.json", local_facts)
 
     score, score_hit = _cached(
         CACHE / aesthetic_model.MODEL_ID / f"{image_id}.json",
-        lambda: aesthetic_model.predict(image),
+        lambda: aesthetic_model.predict(pixels()),
     )
     result = {
         "image_id": image_id,
         "image_path": str(path),
-        "width": image.width,
-        "height": image.height,
+        "width": facts["width"],
+        "height": facts["height"],
+        "metadata": facts["metadata"],
         "aesthetic_score": score,
         "score_model": aesthetic_model.MODEL_ID,
         "vision_model": config.model if config else None,
-        "attributes": {"dominant_colors": _dominant_colors(image)},
+        "attributes": {"dominant_colors": facts["dominant_colors"]},
         "description": None,
         "explanation": None,
         "usage": None,
@@ -92,18 +107,26 @@ def _assess(path: Path, config: vlm_model.VisionConfig | None) -> dict:
         "error": None,
     }
     if config:
-        if not config.key:
+        if not config.key and not cache_only:
             result.update(status="partial", error="请在项目 .env 填写 OPENAI_API_KEY")
             return result
         signature = json.dumps([config.model, config.base_url, vlm_model.PROMPT,
                                 vlm_model.response_schema(), "jpeg1280-v1"], sort_keys=True)
         version = hashlib.sha256(signature.encode()).hexdigest()[:16]
+        def analyze():
+            if cache_only:
+                raise vlm_model.VisionError("本地尚无视觉缓存")
+            return vlm_model.analyze(pixels(), config)
+
         try:
             analysis, vision_hit = _cached(
                 CACHE / "vision" / version / f"{image_id}.json",
-                lambda: vlm_model.analyze(image, config),
+                analyze,
             )
         except vlm_model.VisionError as exc:
+            if cache_only:
+                result["vision_model"] = None
+                return result
             result.update(status="partial", error=str(exc))
         else:
             attributes = {**analysis["attributes"], **result["attributes"]}
@@ -114,16 +137,17 @@ def _assess(path: Path, config: vlm_model.VisionConfig | None) -> dict:
     return result
 
 
-def assess_photos(image_paths: Iterable[str | Path], *, vision: bool = False) -> list[dict]:
+def assess_photos(image_paths: Iterable[str | Path], *, vision: bool = False,
+                  cached_vision: bool = False) -> list[dict]:
     """Keep input order, including failed and duplicate photos."""
     if isinstance(image_paths, (str, Path)):
         image_paths = [image_paths]
-    config = vlm_model.VisionConfig.read() if vision else None
+    config = vlm_model.VisionConfig.read() if vision or cached_vision else None
     results = []
     for item in image_paths:
         path = Path(item)
         try:
-            results.append(_assess(path, config))
+            results.append(_assess(path, config, cache_only=not vision))
         except (OSError, ValueError, RuntimeError, Image.DecompressionBombError) as exc:
             results.append({"image_path": str(path), "status": "error", "error": str(exc),
                             "aesthetic_score": None})

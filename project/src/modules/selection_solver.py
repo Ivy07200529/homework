@@ -58,12 +58,24 @@ def optimize(edges, required, counts, bounds, values, sims, gamma):
 
     k = sum(counts)
     if gamma and k > 1:
+        incident = {i: [] for i in by_photo}
         for i, j in combinations(by_photo, 2):
             pair = len(objective)
+            incident[i].append(pair)
+            incident[j].append(pair)
             objective.append(-2 * gamma * float(sims[i,j]) / (k-1))
             add(by_photo[i], 0, np.inf, pair)
             add(by_photo[j], 0, np.inf, pair)
             add(by_photo[i]+by_photo[j], -np.inf, 1, pair)
+        # A selected photo belongs to exactly k-1 selected pairs. These equalities
+        # tighten the LP relaxation without changing any feasible integer solution.
+        for i, pairs in incident.items():
+            row = len(lower)
+            for idx in by_photo[i]:
+                rr.append(row)
+                cc.append(idx)
+                vv.append(1 - k)
+            add(pairs, 0, 0)
     matrix = coo_matrix((vv, (rr,cc)), shape=(len(lower),len(objective))).tocsc()
     # Continuous pair variables are exact once the assignments are integral.
     integer = np.zeros(len(objective))

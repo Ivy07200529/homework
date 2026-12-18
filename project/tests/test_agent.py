@@ -1,0 +1,278 @@
+"""Exercise the graph, disk session and solver without weights or external requests."""
+
+import json
+import os
+import unittest
+from datetime import date, datetime
+from itertools import combinations
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+
+from src import ROOT
+from src.agent import workflow
+from src.agent.planner import Scope, quick_plan
+from src.agent.writing import generate
+from src.models.vlm_model import VisionConfig
+from src.modules import assessment, selection_solver
+from src.modules.request_parser import response_schema
+
+TRIP = (
+    "帮我选4张图代表我今年3月去看樱花的旅行，上传的图片中有一些时间信息错误的写成了12.19，"
+    "这些图片也是那次旅行的。要求除了樱花的照片，也选一些吃的喝的和带人物的照片 "
+    "都选最好看的。生成偏文艺风的文案"
+)
+
+
+class AgentTests(unittest.TestCase):
+    def setUp(self):
+        local = ROOT / ".local"
+        local.mkdir(exist_ok=True)
+        self.base = Path(self.enterContext(TemporaryDirectory(dir=local)))
+        self.photos = self.base / "photos"
+        self.photos.mkdir()
+        for i in range(4):
+            exif = Image.Exif()
+            exif[271] = "NIKON CORPORATION"
+            exif[36867] = f"2026:05:05 15:{i * 10:02d}:00"
+            exif[36881] = "+08:00"
+            Image.new("RGB", (100, 150), (i * 30, 10, 100)).save(self.photos / f"{i}.jpg", exif=exif)
+        self.enterContext(patch.object(workflow, "SESSIONS", self.base / "runs"))
+        self.enterContext(patch.object(assessment, "CACHE", self.base / "cache"))
+        self.score = self.enterContext(
+            patch.object(assessment.aesthetic_model, "predict", side_effect=[4.0, 5.0, 6.0, 7.0])
+        )
+        self.api = self.enterContext(
+            patch("requests.post", side_effect=AssertionError("unexpected request"))
+        )
+
+    def turn(self, text, **kwargs):
+        return workflow.run_agent(text, photos=self.photos, offline=True, **kwargs)
+
+    def test_scope_and_cache(self):
+        result = self.turn("从昨天尼康拍的照片里选一张", preview=True)
+        self.assertEqual(result["status"], "preview")
+        self.score.assert_not_called()
+        result = self.turn("从2026年5月5日下午三点左右尼康拍的照片里选2张评分最高的")
+        self.assertEqual(result["status"], "ok", result["message"])
+        self.assertEqual(result["ordered"][0]["metadata"]["captured_at"], "2026-05-05T15:30:00+08:00")
+        self.assertEqual(self.turn("改成3张")["trace"][2]["score_hits"], 4)
+        self.assertEqual(self.score.call_count, 4)
+
+    def test_trip_calendar_and_coverage(self):
+        today = date(2026, 12, 19)
+        job = quick_plan(TRIP, None, today)
+        self.assertEqual(job.scope.start, date(2026, 3, 1))
+        self.assertEqual(job.scope.end, date(2026, 3, 31))
+        self.assertEqual(job.scope.extra_dates, [today])
+        self.assertEqual(job.action, "post")
+        self.assertIn("文艺", job.tone)
+        self.assertEqual(
+            [g.filters.category for g in job.request.groups], ["樱花", "食物", "饮品", "人物"]
+        )
+        meta = {"camera_make": None, "camera_model": None, "captured_at": None}
+        self.assertFalse(job.scope.accepts(meta))
+        self.assertTrue(job.scope.accepts(meta, today))
+        self.assertTrue(job.scope.accepts(dict(meta, captured_at="2026-12-19T00:01:00")))
+        self.assertFalse(job.scope.accepts(dict(meta, captured_at="2026-05-01T01:00:00"), today))
+        self.assertFalse(Scope(start=today).accepts(meta, today))
+        self.assertIsNone(quick_plan(TRIP.replace("去看", "去上海看"), None, today))
+        self.assertIsNone(quick_plan(TRIP.replace("樱花的照片", "樱花的照片不要夜景"), None, today))
+        self.assertEqual(quick_plan("从去年2月选两张", None, today).scope.end, date(2025, 2, 28))
+        self.assertEqual(quick_plan("选12月19日的两张", None, today).scope.start, today)
+
+    def test_file_day_only_for_explicit_exceptions(self):
+        extra = self.photos / "4.jpg"
+        Image.new("RGB", (100, 150), "red").save(extra)
+        stamp = datetime(2026, 12, 19, 2, 11, tzinfo=workflow.SHANGHAI).timestamp()
+        os.utime(extra, (stamp, stamp))
+        job = quick_plan(TRIP, None, date(2026, 12, 19))
+        job.request.count = 1
+        state = {"job": job, "album": self.photos, "out": self.base}
+        result = workflow.scan(state)
+        self.assertEqual(result["paths"], [extra])
+        self.assertEqual(result["file_dates"], {str(extra): "2026-12-19"})
+        job.scope.extra_dates = []
+        with self.assertRaisesRegex(ValueError, "只有 0 张"):
+            workflow.scan(state)
+
+    def test_follow_up_recovers_only_missing_slots(self):
+        def cached(state, paths, online):
+            rows = assessment.assess_photos(paths)
+            for row, scene in zip(rows, ["portrait", "food", "street", "street"]):
+                row.update(
+                    status="ok",
+                    description=scene,
+                    attributes={
+                        "scene_types": [scene],
+                        "people_count": int(scene != "food"),
+                        "subject": scene,
+                    },
+                )
+            return rows
+
+        self.enterContext(patch.object(workflow, "analyze_paths", side_effect=cached))
+        earlier = self.turn("选一张评分最高的")
+        failed = self.turn("选3张2026年5月的旅行照片，人物、食物和动物，都选最好看的。生成文艺文案")
+        self.assertEqual(failed["status"], "blocked", failed["message"])
+        self.assertIn("动物", failed["message"])
+        self.assertIn(earlier["out"], self.turn("结果在哪里")["message"])
+        recovered = self.turn("无法确认的这一张，就随机选一张")
+        self.assertEqual(recovered["status"], "ok", recovered["message"])
+        self.assertEqual(len(recovered["ordered"]), 3)
+        self.assertEqual(recovered["job"]["tone"], failed["job"]["tone"])
+        self.assertEqual(recovered["job"]["scope"], failed["job"]["scope"])
+        self.assertEqual(set(recovered["groups"].values()), {"人物", "食物", "随机补位"})
+        self.assertEqual(Path(recovered["ordered"][0]["image_path"]).name, "0.jpg")
+        self.assertEqual(Path(recovered["ordered"][1]["image_path"]).name, "1.jpg")
+        info = self.turn("结果在哪里")
+        self.assertEqual(info["status"], "info")
+        self.assertIn(str(Path(recovered["out"]) / "post/post.png"), info["message"])
+        repeat = self.turn(
+            "重新执行选片任务 还是按上次的要求选3张，你之前遇到的缺失的就从这次旅行中任选"
+        )
+        self.assertEqual(repeat["status"], "ok", repeat["message"])
+        self.assertEqual(repeat["parent"], recovered["out"])
+        self.assertTrue((Path(repeat["out"]) / "post/caption.txt").is_file())
+        self.assertEqual(len(repeat["ordered"]), 3)
+        self.assertEqual(repeat["job"]["request"]["groups"], failed["job"]["request"]["groups"])
+        self.assertEqual(self.turn("缺的随机补一张")["status"], "info")
+
+    def test_schema_and_score_threshold(self):
+        for agent in (True, False, True):
+            rules = response_schema(agent=agent)["$defs"]["Conditions"]
+            self.assertEqual(set(rules["required"]), set(rules["properties"]))
+            self.assertEqual("category" in rules["properties"], agent)
+        groups = quick_plan("选2张人物和食物，最好看的", None, date.today()).request.groups
+        rows = [
+            {
+                "image_id": "one",
+                "aesthetic_score": 8,
+                "attributes": {"scene_types": ["street"], "people_count": 5},
+            },
+            {
+                "image_id": "two",
+                "aesthetic_score": 6,
+                "attributes": {"scene_types": ["food"], "people_count": 0},
+            },
+        ]
+        self.assertEqual(workflow.category_threshold(rows, groups), 0)
+        rows.append(
+            {
+                "image_id": "three",
+                "aesthetic_score": 7,
+                "attributes": {"scene_types": ["portrait"], "people_count": 1},
+            }
+        )
+        self.assertEqual(workflow.category_threshold(rows, groups), 6)
+        rows[2]["attributes"]["scene_types"].append("food")
+        self.assertEqual(workflow.category_threshold(rows, groups), 0)
+
+    def test_fill_limit_and_hard_scope(self):
+        text = "选3张2026年5月旅行照片，樱花、人物和动物，都选最好看的"
+        self.assertEqual(self.turn(text, fresh=True)["status"], "blocked")
+        too_few = self.turn("缺的随机补一张")
+        self.assertEqual(too_few["status"], "blocked")
+        self.assertIn("仅获准补 1 张", too_few["message"])
+        ok = self.turn("缺的从本次范围随机补齐")
+        self.assertEqual(ok["status"], "ok", ok["message"])
+        self.assertEqual(len({r["image_id"] for r in ok["ordered"]}), 3)
+        failed = self.turn("选2026年4月的两张", fresh=True)
+        self.assertEqual(failed["status"], "blocked")
+        self.assertEqual(self.turn("缺的随机补齐")["status"], "blocked")
+        self.assertNotIn("post.png", self.turn("结果在哪里")["message"])
+
+    def test_failure_does_not_replace_state_and_swap_uses_display_order(self):
+        original = self.turn("选两张评分最高的")
+        self.assertEqual(self.turn("改成6张")["status"], "blocked")
+        result = self.turn("把第二张换掉")
+        self.assertEqual(result["parent"], original["out"])
+        self.assertEqual(original["ordered"][0]["image_id"], result["ordered"][0]["image_id"])
+        self.assertNotEqual(original["ordered"][1]["image_id"], result["ordered"][1]["image_id"])
+        with patch.object(
+            workflow, "select_photos", side_effect=AssertionError("unexpected selection")
+        ):
+            rewrite = self.turn("配文改得温柔一点")
+        self.assertEqual(rewrite["status"], "ok")
+        self.assertEqual(rewrite["ordered"], result["ordered"])
+        info = self.turn("为什么选这几张")
+        self.assertEqual(info["status"], "info")
+        self.assertIn("审美贡献", info["message"])
+        for turn in (result, rewrite):
+            folder = Path(turn["out"])
+            self.assertTrue((folder / "post/post.png").is_file())
+            self.assertTrue(
+                set(turn["caption"]["evidence"]) <= {r["image_id"] for r in turn["ordered"]}
+            )
+        self.api.assert_not_called()
+
+    def test_changed_original_blocks_reuse(self):
+        result = self.turn("选1张评分最高的")
+        Path(result["ordered"][0]["image_path"]).write_bytes(b"changed")
+        self.assertEqual(self.turn("换个文案")["status"], "blocked")
+
+    def test_clarification_and_preview(self):
+        self.assertEqual(self.turn("帮我选竖图")["status"], "clarify")
+        with patch("src.modules.selection._image_vector", return_value=np.array([1.0, 0.0])):
+            r = self.turn("两张")
+        self.assertEqual(r["status"], "ok", r["message"])
+        self.assertEqual(r["job"]["request"]["hard_constraints"]["orientation"], "vertical")
+        self.assertEqual(self.turn("改成3张", preview=True)["status"], "preview")
+        self.assertEqual(len(self.turn("换个文案")["ordered"]), 2)
+
+    def test_numeric_limits_and_midnight(self):
+        job = quick_plan("选六张，至少两张有人，最多一张横图，按时间排序", None, date.today())
+        self.assertEqual([(q.minimum, q.maximum) for q in job.request.quotas], [(2, None), (0, 1)])
+        job = quick_plan("选今天凌晨零点左右的两张照片", None, date(2026, 5, 5))
+
+        def matches(stamp):
+            return job.scope.accepts({"captured_at": stamp, "camera_make": None, "camera_model": None})
+
+        self.assertTrue(matches("2026-05-04T23:42:00+08:00"))
+        self.assertTrue(matches("2026-05-05T00:20:00+08:00"))
+        self.assertFalse(matches(None))
+        self.assertFalse(matches("2026-05-05T23:42:00+08:00"))
+
+    def test_writer_maps_evidence_and_rejects_invalid_ids(self):
+        rows = [{"image_id": f"image-{i}", "description": "树影"} for i in range(3)]
+        with (
+            patch("src.agent.writing.VisionConfig.read", return_value=VisionConfig("test")),
+            patch("src.agent.writing.respond") as reply,
+        ):
+            for key in ("2", "7"):
+                draft = {"caption": "树下的影子", "evidence": [key]}
+                reply.return_value = {
+                    "status": "completed",
+                    "output": [
+                        {
+                            "type": "message",
+                            "content": [{"type": "output_text", "text": json.dumps(draft)}],
+                        }
+                    ],
+                }
+                r = generate(rows, "轻松", False)
+                if key == "2":
+                    self.assertEqual(r["source"], "writer")
+                    self.assertEqual(r["evidence"], ["image-1"])
+                else:
+                    self.assertEqual(r["source"], "local")
+
+    def test_pair_solver_matches_exhaustive_optimum(self):
+        rng = np.random.default_rng(42)
+        scores = rng.random(7)
+        matrix = rng.random((7, 7))
+        sims = (matrix + matrix.T) / 2
+        values = {(i, 0): score for i, score in enumerate(scores)}
+        for gamma in (-0.3, 0.3):
+            chosen, _ = selection_solver.optimize(list(values), {0}, [3], [], values, sims, gamma)
+
+            def value(ids, gamma=gamma):
+                return sum(scores[i] for i in ids) + gamma * sum(
+                    sims[i, j] for i, j in combinations(ids, 2)
+                )
+
+            best = max(value(ids) for ids in combinations(range(7), 3) if 0 in ids)
+            self.assertAlmostEqual(value([i for i, _ in chosen]), best)
