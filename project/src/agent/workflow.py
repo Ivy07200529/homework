@@ -18,7 +18,16 @@ from PIL import Image, ImageDraw, ImageOps
 
 from src import ROOT
 from src.agent.edits import details as task_details
-from src.agent.language import AMBIGUOUS, DEDUP, NO_CAPTION, NO_FACE, PRIVATE, check_scope, normalize, validate_job
+from src.agent.language import (
+    AMBIGUOUS,
+    DEDUP,
+    NO_CAPTION,
+    NO_FACE,
+    PRIVATE,
+    check_scope,
+    normalize,
+    validate_job,
+)
 from src.agent.planner import NUMBER, Clarify, Job, model_plan, number, quick_plan
 from src.agent.writing import generate
 from src.assess import EXTENSIONS
@@ -71,7 +80,7 @@ def result_location(previous, failed):
             ("成品", "post/post.png"),
             ("配文", "post/caption.txt"),
             ("拼图", "post/collage.png"),
-            ("候选预览","candidates.jpg"),
+            ("候选预览", "candidates.jpg"),
             ("选片清单", "selection.json"),
             ("分析结果", "assessments.json"),
         ):
@@ -114,9 +123,9 @@ def resume_job(query, failed, previous):
 def plan(s):
     previous = s["previous"]
     failed = s.get("failed") or {}
-    answer=task_details(s["query"],previous,failed)
+    answer = task_details(s["query"], previous, failed)
     if answer:
-        return {"status":"info","message":answer}
+        return {"status": "info", "message": answer}
     if re.fullmatch(
         r"(?:请问|查看|打开)?(?:上次的?)?(?:结果|成品|输出|图片|照片|文件|配文)(?:保存|放|存)?(?:在)?(?:哪儿|哪里|哪|什么地方|路径|目录)(?:了|呢)?[？?。]?",
         s["query"],
@@ -134,12 +143,12 @@ def plan(s):
         ]
         return {"status": "info", "message": "\n".join(lines)}
     today = datetime.now(SHANGHAI).date()
-    query = PRIVATE.sub("",normalize(s["query"])).strip(",。 ")
+    query = PRIVATE.sub("", normalize(s["query"])).strip(",。 ")
     check_scope(query)
     if s.get("pending"):
         if re.fullmatch(rf"({NUMBER})张?", query):
             amount = query.removesuffix("张") + "张"
-            original = PRIVATE.sub("",normalize(s["pending"])).strip(",。 ")
+            original = PRIVATE.sub("", normalize(s["pending"])).strip(",。 ")
             if AMBIGUOUS.search(original):
                 query = AMBIGUOUS.sub(amount, original, count=1)
             else:
@@ -170,17 +179,28 @@ def plan(s):
         )
         job, planning = model_plan(query, context.get("job"), len(previous.get("ordered", [])), today)
     if DEDUP.search(query):
-        job.request.avoid_bursts=True
-    if NO_CAPTION.search(query) and job.action=="post":
-        job.action="select"
+        job.request.avoid_bursts = True
+    if NO_CAPTION.search(query) and job.action == "post":
+        job.action = "select"
+    if re.search(
+        r"(?:不要|别|排除|不许|不能)(?:选|有|出现)?(?:手机)?截[图屏]", query
+    ) and job.action in ("post", "select"):
+        hard = job.request.hard_constraints
+        if not re.search("截[图屏]", hard.text_requirement or ""):
+            hard.text_requirement = "；".join(
+                x for x in [hard.text_requirement, "必须是照片，排除截图或屏幕截屏"] if x
+            )
     if NO_FACE.search(query):
-        if job.action in ("layout","caption") and not all(
-            (row.get("attributes") or {}).get("has_visible_face") is False for row in previous.get("ordered",[])
+        if job.action in ("layout", "caption") and not all(
+            (row.get("attributes") or {}).get("has_visible_face") is False
+            for row in previous.get("ordered", [])
         ):
             raise ValueError("原图中有人脸或缺少判断依据。请先按「不露脸」条件重新选片。")
-        job.request.hard_constraints.has_visible_face=False
+        job.request.hard_constraints.has_visible_face = False
     validate_job(job)
-    if any(pos < 1 or pos > len(previous.get("ordered", [])) for pos in job.replace + job.keep + job.swap):
+    if any(
+        pos < 1 or pos > len(previous.get("ordered", [])) for pos in job.replace + job.keep + job.swap
+    ):
         raise ValueError("图号超出上一轮范围，请按展示顺序指定图号。")
     if job.action in ("layout", "caption") and not previous.get("ordered"):
         raise ValueError("当前会话还没有入选照片，请先选片。")
@@ -194,13 +214,18 @@ def plan(s):
             old.tone = job.tone
         else:
             old.layout, old.order, old.fit = job.layout, job.order, job.fit
-            old.swap=job.swap
+            old.swap = job.swap
         job = old
     if s.get("progress") and job.action in ("select", "post") and job.request.groups:
         details = "、".join(f"{g.theme} {g.count} 张" for g in job.request.groups)
         s["progress"](f"共选 {job.request.count} 张：{details}")
     write_json(s["out"] / "plan.json", json.loads(job.json()))
-    return {"job": job, "planning": planning, "status": "preview" if s["preview"] else "ok"}
+    return {
+        "job": job,
+        "planning": planning,
+        "status": "preview" if s["preview"] else "ok",
+        "notes": planning.get("changes", []),
+    }
 
 
 def scan(s):
@@ -238,30 +263,37 @@ def scan(s):
                 paths.append(path)
                 if file_day:
                     file_dates[str(path)] = file_day.isoformat()
-                    imports.append((timestamp,str(path)))
+                    imports.append((timestamp, str(path)))
         except (OSError, ValueError, Image.DecompressionBombError):
             skipped.append(path.name)
-    notes = [f"无法读取 {len(skipped)} 张：{', '.join(skipped[:5])}"] if skipped else []
-    if hard.has_visible_face is False or hard.max_people==0:
+    notes = list(s.get("notes", []))
+    if skipped:
+        notes.append(f"无法读取 {len(skipped)} 张：{', '.join(skipped[:5])}")
+    if hard.has_visible_face is False or hard.max_people == 0:
         notes.append("只接纳有明确视觉依据的照片，人脸和人数识别可能出错，分享前请核对原图。")
     if job.request.search_only:
-        notes.append(f"本地语义检索「{job.request.theme}」只返回相似候选，未确认内容，可能完全不匹配。请看预览核对。")
-    batches=[]
-    for timestamp,name in sorted(imports):
-        stamp=datetime.fromtimestamp(timestamp,SHANGHAI)
-        if not batches or timestamp-last>1800 or stamp.date()!=prior_day:
-            batches.append({"start":stamp.isoformat(timespec="minutes"),"paths":[]})
+        notes.append(
+            f"本地语义检索「{job.request.theme}」只返回相似候选，未确认内容，可能完全不匹配。请看预览核对。"
+        )
+    batches = []
+    last, prior_day = 0, None
+    for timestamp, name in sorted(imports):
+        stamp = datetime.fromtimestamp(timestamp, SHANGHAI)
+        if not batches or timestamp - last > 1800 or stamp.date() != prior_day:
+            batches.append({"start": stamp.isoformat(timespec="minutes"), "paths": []})
         batches[-1]["paths"].append(name)
-        last,prior_day=timestamp,stamp.date()
+        last, prior_day = timestamp, stamp.date()
     if job.scope.import_batch:
-        if job.scope.import_batch>len(batches):
+        if job.scope.import_batch > len(batches):
             raise ValueError(f"仅找到 {len(batches)} 批可补录的文件，请检查批次。")
-        allowed=set(batches[job.scope.import_batch-1]["paths"])
-        paths=[p for p in paths if str(p) not in file_dates or str(p) in allowed]
-        file_dates={k:v for k,v in file_dates.items() if k in allowed}
-    if len(batches)>1:
-        summary="、".join(f"第{i}批 {b['start'][:16]} 共{len(b['paths'])}张" for i,b in enumerate(batches,1))
-        notes.append("文件时间分为多批，可能来自不同活动："+summary+"。可说「补录只用第一批」。")
+        allowed = set(batches[job.scope.import_batch - 1]["paths"])
+        paths = [p for p in paths if str(p) not in file_dates or str(p) in allowed]
+        file_dates = {k: v for k, v in file_dates.items() if k in allowed}
+    if len(batches) > 1:
+        summary = "、".join(
+            f"第{i}批 {b['start'][:16]} 共{len(b['paths'])}张" for i, b in enumerate(batches, 1)
+        )
+        notes.append("文件时间分为多批，可能来自不同活动：" + summary + "。可说「补录只用第一批」。")
         if s.get("progress"):
             s["progress"](notes[-1])
     if job.scope.extra_dates:
@@ -277,7 +309,10 @@ def scan(s):
         if job.scope.extra_dates:
             dates += "，另含 " + "、".join(map(str, job.scope.extra_dates))
         s["progress"](f"{dates}  候选 {len(paths)} 张".strip())
-    write_json(s["out"] / "scope.json", {"paths": [str(p) for p in paths], "file_dates": file_dates,"import_batches":batches})
+    write_json(
+        s["out"] / "scope.json",
+        {"paths": [str(p) for p in paths], "file_dates": file_dates, "import_batches": batches},
+    )
     if len(paths) < job.request.count:
         raise ValueError(
             f"按拍摄时间、设备和尺寸预筛后只有 {len(paths)} 张，需要 {job.request.count} 张。"
@@ -383,21 +418,21 @@ def assess(s):
     return {"rows": rows, "notes": s["notes"]}
 
 
-def contact_sheet(rows,target):
-    columns=min(4,len(rows))
+def contact_sheet(rows, target):
+    columns = min(4, len(rows))
     # Bound memory even on a request for the whole library.
-    rows=rows[:40]
-    sheet=Image.new("RGB",(columns*264,((len(rows)+columns-1)//columns)*224),"#faf9f5")
-    draw=ImageDraw.Draw(sheet)
-    for i,row in enumerate(rows):
-        x,y=(i%columns)*264,(i//columns)*224
+    rows = rows[:40]
+    sheet = Image.new("RGB", (columns * 264, ((len(rows) + columns - 1) // columns) * 224), "#faf9f5")
+    draw = ImageDraw.Draw(sheet)
+    for i, row in enumerate(rows):
+        x, y = (i % columns) * 264, (i // columns) * 224
         with Image.open(row["image_path"]) as original:
-            original.draft("RGB",(250,186))
-            preview=ImageOps.exif_transpose(original)
-            preview.thumbnail((250,186))
-            sheet.paste(preview,(x+(264-preview.width)//2,y+6+(186-preview.height)//2))
-        draw.text((x+10,y+195),f"#{i+1:02}     AP {row['aesthetic_score']:.2f}",fill="#222222")
-    sheet.save(target,quality=90)
+            original.draft("RGB", (250, 186))
+            preview = ImageOps.exif_transpose(original)
+            preview.thumbnail((250, 186))
+            sheet.paste(preview, (x + (264 - preview.width) // 2, y + 6 + (186 - preview.height) // 2))
+        draw.text((x + 10, y + 195), f"#{i + 1:02}     AP {row['aesthetic_score']:.2f}", fill="#222222")
+    sheet.save(target, quality=90)
 
 
 def select(s):
@@ -411,7 +446,7 @@ def select(s):
         raise ValueError("同一张照片不能同时保留和换掉。")
     if removed.intersection(hard.required_ids):
         raise ValueError("要换的照片已锁定。请先说「解除锁定」，或换其他照片。")
-    if job.append and task.count<=len(old):
+    if job.append and task.count <= len(old):
         raise ValueError("追加照片需要比现有数量更多的名额。")
     if removed:
         if len(old) != task.count:
@@ -448,26 +483,37 @@ def select(s):
         )
     ordered = result["selected_photos"]
     if job.append:
-        by_id={r["image_id"]:r for r in ordered}
-        ordered=[by_id[uid] for uid in old]+[r for r in ordered if r["image_id"] not in old]
+        by_id = {r["image_id"]: r for r in ordered}
+        ordered = [by_id[uid] for uid in old] + [r for r in ordered if r["image_id"] not in old]
     elif removed:
         by_id = {r["image_id"]: r for r in ordered}
         new = iter(r for r in ordered if r["image_id"] not in old)
         ordered = [next(new) if uid in removed else by_id[uid] for uid in old]
     if len(ordered) != task.count or len({r["image_id"] for r in ordered}) != task.count:
         raise ValueError("选片数量或去重检查失败")
-    message=""
-    if job.action=="select":
-        if job.order=="score" and not removed and not job.append:
-            ordered=sorted(ordered,key=lambda r:-r["aesthetic_score"])
-        if job.order=="time" and not removed and not job.append:
+    message = ""
+    if job.action == "select":
+        if job.order == "score" and not removed and not job.append:
+            ordered = sorted(ordered, key=lambda r: -r["aesthetic_score"])
+        if job.order == "time" and not removed and not job.append:
             if any(not r["metadata"]["captured_at"] for r in ordered):
                 raise ValueError("有入选照片缺少拍摄时间，请改用评分排序。")
-            ordered=sorted(ordered,key=lambda r:datetime.fromisoformat(r["metadata"]["captured_at"]).replace(tzinfo=None))
-        preview=s["out"]/"candidates.jpg"
-        contact_sheet(ordered,preview)
-        message=f"候选预览（前 {min(len(ordered),40)} 张）：{preview}\n清单：{s['out']/'selection.json'}"
-    return {"selection": result, "ordered": ordered, "job": job, "notes": s["notes"],"message":message}
+            ordered = sorted(
+                ordered,
+                key=lambda r: datetime.fromisoformat(r["metadata"]["captured_at"]).replace(tzinfo=None),
+            )
+        preview = s["out"] / "candidates.jpg"
+        contact_sheet(ordered, preview)
+        message = (
+            f"候选预览（前 {min(len(ordered), 40)} 张）：{preview}\n清单：{s['out'] / 'selection.json'}"
+        )
+    return {
+        "selection": result,
+        "ordered": ordered,
+        "job": job,
+        "notes": s["notes"],
+        "message": message,
+    }
 
 
 def reuse(s):
@@ -477,21 +523,32 @@ def reuse(s):
         with path.open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != row["image_id"]:
                 raise ValueError(f"{path.name} 内容有变化，请重新选片。")
-    job=s["job"]
+    job = s["job"]
     if job.swap:
-        i,j=(p-1 for p in job.swap)
-        ordered[i],ordered[j]=ordered[j],ordered[i]
-    if job.action=="layout" and s["previous"]["job"]["action"]=="select" and (job.swap or job.order in ("score","time")):
-        if job.order=="score":
-            ordered.sort(key=lambda r:-r["aesthetic_score"])
-        if job.order=="time":
+        i, j = (p - 1 for p in job.swap)
+        ordered[i], ordered[j] = ordered[j], ordered[i]
+    if (
+        job.action == "layout"
+        and s["previous"]["job"]["action"] == "select"
+        and (job.swap or job.order in ("score", "time"))
+    ):
+        if job.order == "score":
+            ordered.sort(key=lambda r: -r["aesthetic_score"])
+        if job.order == "time":
             if any(not r["metadata"]["captured_at"] for r in ordered):
                 raise ValueError("部分照片缺少拍摄时间，无法按时间排。")
-            ordered.sort(key=lambda r:r["metadata"]["captured_at"])
-        job.action="select"
-        contact_sheet(ordered,s["out"]/"candidates.jpg")
-        write_json(s["out"]/"selection.json",{"selected_ids":[r["image_id"] for r in ordered],"selected_photos":ordered,"source":s["previous"]["out"]})
-        return {"ordered":ordered,"job":job,"message":str(s["out"]/"candidates.jpg")}
+            ordered.sort(key=lambda r: r["metadata"]["captured_at"])
+        job.action = "select"
+        contact_sheet(ordered, s["out"] / "candidates.jpg")
+        write_json(
+            s["out"] / "selection.json",
+            {
+                "selected_ids": [r["image_id"] for r in ordered],
+                "selected_photos": ordered,
+                "source": s["previous"]["out"],
+            },
+        )
+        return {"ordered": ordered, "job": job, "message": str(s["out"] / "candidates.jpg")}
     return {"ordered": ordered}
 
 
@@ -631,7 +688,7 @@ def route(s):
         return "reuse" if action in ("caption", "layout") else "scan"
     if step == "assess" and action == "assess":
         return END
-    if step in ("select","reuse") and action == "select":
+    if step in ("select", "reuse") and action == "select":
         return END
     return {
         "scan": "assess",
@@ -692,32 +749,54 @@ def run_agent(
                     previous = {}
             out = folder / datetime.now(SHANGHAI).strftime("%Y%m%d_%H%M%S_%f")
             out.mkdir()
-            if re.fullmatch(r"(?:撤销|撤回|回退|回到)(?:刚才的修改|上一步|上一次|上一版|上一轮)?[。！!]?",query.strip()):
-                parent=previous.get("parent")
-                target={}
-                if parent and Path(parent).resolve().parent==folder.resolve():
-                    checkpoint=Path(parent)/"checkpoint.json"
+            if re.fullmatch(
+                r"(?:撤销|撤回|回退|回到)(?:刚才的修改|上一步|上一次|上一版|上一轮)?[。！!]?",
+                query.strip(),
+            ):
+                parent = previous.get("parent")
+                target = {}
+                if parent and Path(parent).resolve().parent == folder.resolve():
+                    checkpoint = Path(parent) / "checkpoint.json"
                     if checkpoint.is_file():
-                        target=json.loads(checkpoint.read_text(encoding="utf8"))
-                if target and target["album"]==str(album):
-                    reuse({"previous":target,"job":Job.parse_obj(target["job"])})
+                        target = json.loads(checkpoint.read_text(encoding="utf8"))
+                if target and target["album"] == str(album):
+                    reuse({"previous": target, "job": Job.parse_obj(target["job"])})
                     if not preview:
-                        write_json(current,target)
+                        write_json(current, target)
                         pending_path.unlink(missing_ok=True)
                         failed_path.unlink(missing_ok=True)
-                    msg=("可恢复至：" if preview else "已恢复上一版，历史文件仍保留。\n")+result_location(target,{})
+                    msg = (
+                        "可恢复至：" if preview else "已恢复上一版，历史文件仍保留。\n"
+                    ) + result_location(target, {})
                 else:
-                    msg="当前会话没有可恢复的上一版。"
-                info={"query":query,"out":str(out),"album":str(album),"status":"info","message":msg,"trace":[],"notes":[],"ordered":[],"caption":None,"job":None,"groups":{},"reasons":{},"planning":None,"parent":previous.get("out")}
-                write_json(out/"turn.json",info)
+                    msg = "当前会话没有可恢复的上一版。"
+                info = {
+                    "query": query,
+                    "out": str(out),
+                    "album": str(album),
+                    "status": "info",
+                    "message": msg,
+                    "trace": [],
+                    "notes": [],
+                    "ordered": [],
+                    "caption": None,
+                    "job": None,
+                    "groups": {},
+                    "reasons": {},
+                    "planning": None,
+                    "parent": previous.get("out"),
+                }
+                write_json(out / "turn.json", info)
                 return info
-            privacy_path=folder/"local_only.json"
-            local_only=bool(PRIVATE.search(query)) or (
-                not fresh and privacy_path.exists() and json.loads(privacy_path.read_text(encoding="utf8"))["album"]==str(album)
+            privacy_path = folder / "local_only.json"
+            local_only = bool(PRIVATE.search(query)) or (
+                not fresh
+                and privacy_path.exists()
+                and json.loads(privacy_path.read_text(encoding="utf8"))["album"] == str(album)
             )
             if not preview:
                 if local_only:
-                    write_json(privacy_path,{"album":str(album)})
+                    write_json(privacy_path, {"album": str(album)})
                 elif fresh:
                     privacy_path.unlink(missing_ok=True)
             state = graph().invoke(
@@ -755,7 +834,10 @@ def run_agent(
                 "groups": groups,
                 "message": state.get("message", ""),
                 "trace": state["trace"],
-                "notes": (["本会话仅本地处理，不调用外部接口。使用 /new 可开始新任务。"] if local_only else [])+state["notes"],
+                "notes": (
+                    ["本会话仅本地处理，不调用外部接口。使用 /new 可开始新任务。"] if local_only else []
+                )
+                + state["notes"],
                 "planning": state.get("planning"),
                 "job": json.loads(job.json()) if job else None,
                 "ordered": state.get("ordered", []),
@@ -794,7 +876,7 @@ def run_agent(
                             saved_job,
                             request=dict(saved_job["request"], groups=selection["request"]["groups"]),
                         )
-                    write_json(out/"checkpoint.json",saved)
+                    write_json(out / "checkpoint.json", saved)
                     write_json(current, saved)
             return report
     except Timeout:

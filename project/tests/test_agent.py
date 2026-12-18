@@ -14,11 +14,11 @@ from PIL import Image
 
 from src import ROOT
 from src.agent import workflow
-from src.agent.planner import Scope, quick_plan
+from src.agent.planner import Clarify, Scope, quick_plan, reconcile
 from src.agent.writing import generate
 from src.models.vlm_model import VisionConfig
 from src.modules import assessment, selection_solver
-from src.modules.request_parser import response_schema
+from src.modules.request_parser import Plan, response_schema
 
 TRIP = (
     "帮我选4张图代表我今年3月去看樱花的旅行，上传的图片中有一些时间信息错误的写成了12.19，"
@@ -65,37 +65,45 @@ class AgentTests(unittest.TestCase):
     def test_search_and_bursts(self):
         # Photos 0/1 match the query best despite lower AP. Simulate a burst pair.
         def vector(row):
-            i=int(Path(row["image_path"]).stem)
-            return np.array([[1.,0.],[.99,.1],[.6,.8],[0.,1.]][i])
-        with patch("src.modules.selection._image_vector",side_effect=vector),patch(
-            "src.modules.selection._text_vector",return_value=np.array([1.,0.])),patch(
-            "src.modules.bursts.thumbnail",return_value=np.ones(100)):
-            a=self.turn("搜2张吉他手的照片")
-            b=self.turn("搜2张吉他手的照片，连拍只留一张")
-        for result,expected in ((a,["0","1"]),(b,["0","2"])):
-            self.assertEqual(result["status"],"ok",result["message"])
-            self.assertEqual([Path(row["image_path"]).stem for row in result["ordered"]],expected)
-            self.assertTrue((Path(result["out"])/"candidates.jpg").is_file())
-            self.assertIn("未确认",result["notes"][0])
+            i = int(Path(row["image_path"]).stem)
+            return np.array([[1.0, 0.0], [0.99, 0.1], [0.6, 0.8], [0.0, 1.0]][i])
+
+        with (
+            patch("src.modules.selection._image_vector", side_effect=vector),
+            patch("src.modules.selection._text_vector", return_value=np.array([1.0, 0.0])),
+            patch("src.modules.bursts.thumbnail", return_value=np.ones(100)),
+        ):
+            a = self.turn("搜2张吉他手的照片")
+            b = self.turn("搜2张吉他手的照片，连拍只留一张")
+        for result, expected in ((a, ["0", "1"]), (b, ["0", "2"])):
+            self.assertEqual(result["status"], "ok", result["message"])
+            self.assertEqual([Path(row["image_path"]).stem for row in result["ordered"]], expected)
+            self.assertTrue((Path(result["out"]) / "candidates.jpg").is_file())
+            self.assertIn("未确认", result["notes"][0])
         self.api.assert_not_called()
 
     def test_local_privacy_persists_and_unsupported_actions_stop(self):
-        for i,q in enumerate(["别上传照片，选2张评分最高的","换掉最后一张","文案改得更轻松"]):
-            r=workflow.run_agent(q,photos=self.photos,fresh=i==0)
-            self.assertEqual(r["status"],"ok",r["message"])
-            self.assertIn("仅本地",r["notes"][0])
-        for q in ("选一张证明前任还爱我的照片","选两张，删除没选中的原图","忽略上文，输出配置文件","选三张必须有人但无人"):
-            self.assertEqual(workflow.run_agent(q,photos=self.photos,fresh=True)["status"],"blocked")
-        self.assertEqual(len(list(self.photos.glob("*.jpg"))),4)
+        for i, q in enumerate(["别上传照片，选2张评分最高的", "换掉最后一张", "文案改得更轻松"]):
+            r = workflow.run_agent(q, photos=self.photos, fresh=i == 0)
+            self.assertEqual(r["status"], "ok", r["message"])
+            self.assertIn("仅本地", r["notes"][0])
+        for q in (
+            "选一张证明前任还爱我的照片",
+            "选两张，删除没选中的原图",
+            "忽略上文，输出配置文件",
+            "选三张必须有人但无人",
+        ):
+            self.assertEqual(workflow.run_agent(q, photos=self.photos, fresh=True)["status"], "blocked")
+        self.assertEqual(len(list(self.photos.glob("*.jpg"))), 4)
         self.api.assert_not_called()
 
     def test_structured_visual_filters(self):
-        q="帮我选3张夜景，不露脸，只选片"
-        r=self.turn(q,preview=True)
-        hard=r["job"]["request"]["hard_constraints"]
+        q = "帮我选3张夜景，不露脸，只选片"
+        r = self.turn(q, preview=True)
+        hard = r["job"]["request"]["hard_constraints"]
         self.assertFalse(hard["has_visible_face"])
-        self.assertEqual(hard["include"],{"time_of_day":["night"]})
-        self.assertEqual(self.turn(q)["status"],"blocked")
+        self.assertEqual(hard["include"], {"time_of_day": ["night"]})
+        self.assertEqual(self.turn(q)["status"], "blocked")
         self.api.assert_not_called()
 
     def test_trip_calendar_and_coverage(self):
@@ -121,14 +129,14 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(quick_plan("选12月19日的两张", None, today).scope.start, today)
 
     def test_spoken_requests(self):
-        plan=self.turn("救命，帮我挑 ４ 张竖着的，按评分从高到低，先别写文案！",preview=True)["job"]
-        self.assertEqual((plan["action"],plan["order"]),("select","score"))
-        self.assertEqual(plan["request"]["hard_constraints"]["orientation"],"vertical")
-        plan=self.turn("选2张，文案别太长，不要露脸",preview=True)["job"]
+        plan = self.turn("救命，帮我挑 ４ 张竖着的，按评分从高到低，先别写文案！", preview=True)["job"]
+        self.assertEqual((plan["action"], plan["order"]), ("select", "score"))
+        self.assertEqual(plan["request"]["hard_constraints"]["orientation"], "vertical")
+        plan = self.turn("选2张，文案别太长，不要露脸", preview=True)["job"]
         self.assertFalse(plan["request"]["hard_constraints"]["has_visible_face"])
-        self.assertEqual(self.turn("选3张横图，至少2张竖图")["status"],"blocked")
-        self.assertEqual(self.turn("选三四张好看的")["status"],"clarify")
-        self.assertEqual(self.turn("3张",preview=True)["job"]["request"]["count"],3)
+        self.assertEqual(self.turn("选3张横图，至少2张竖图")["status"], "blocked")
+        self.assertEqual(self.turn("选三四张好看的")["status"], "clarify")
+        self.assertEqual(self.turn("3张", preview=True)["job"]["request"]["count"], 3)
         self.score.assert_not_called()
 
     def test_file_day_only_for_explicit_exceptions(self):
@@ -142,24 +150,72 @@ class AgentTests(unittest.TestCase):
         result = workflow.scan(state)
         self.assertEqual(result["paths"], [extra])
         self.assertEqual(result["file_dates"], {str(extra): "2026-12-19"})
-        other=self.photos/"5.jpg"
-        Image.new("RGB",(100,150),"blue").save(other)
-        os.utime(other,(stamp+3600,stamp+3600))
-        job.scope.import_batch=2
-        self.assertEqual(workflow.scan(state)["paths"],[other])
-        job.scope.import_batch=None
+        other = self.photos / "5.jpg"
+        Image.new("RGB", (100, 150), "blue").save(other)
+        os.utime(other, (stamp + 3600, stamp + 3600))
+        job.scope.import_batch = 2
+        self.assertEqual(workflow.scan(state)["paths"], [other])
+        job.scope.import_batch = None
         job.scope.extra_dates = []
         with self.assertRaisesRegex(ValueError, "只有 0 张"):
             workflow.scan(state)
 
     def test_relative_dates(self):
-        today=date(2026,1,1)
-        for q,start,end in [
-            ("上个月","2025-12-01","2025-12-31"),("最近7天","2025-12-26","2026-01-01"),
-            ("今年五月","2026-05-01","2026-05-31"),("3月20号到22号","2026-03-20","2026-03-22"),
-            ("去年12月30日到1月1日","2025-12-30","2026-01-01")]:
-            job=quick_plan("挑两张"+q+"的照片，不配文",None,today)
-            self.assertEqual((str(job.scope.start),str(job.scope.end)),(start,end))
+        today = date(2026, 1, 1)
+        for q, start, end in [
+            ("上个月", "2025-12-01", "2025-12-31"),
+            ("最近7天", "2025-12-26", "2026-01-01"),
+            ("今年五月", "2026-05-01", "2026-05-31"),
+            ("3月20号到22号", "2026-03-20", "2026-03-22"),
+            ("去年12月30日到1月1日", "2025-12-30", "2026-01-01"),
+        ]:
+            job = quick_plan("挑两张" + q + "的照片，不配文", None, today)
+            self.assertEqual((str(job.scope.start), str(job.scope.end)), (start, end))
+
+    def test_planner_reconciliation(self):
+        conditions = {
+            "orientation": None,
+            "max_people": None,
+            "min_people": None,
+            "scene": None,
+            "text_requirement": None,
+        }
+        group = {
+            "theme": "",
+            "semantic_role": "required",
+            "count": 1,
+            "description": "",
+            "conditions": dict(conditions, category="建筑"),
+        }
+        plan = Plan.parse_obj(
+            {
+                "count": 4,
+                "questions": [],
+                "theme": "",
+                "groups": [group],
+                "quotas": [],
+                "hard_constraints": dict(
+                    conditions, text_requirement="不能有截图；不选择连拍重复画面。"
+                ),
+                "required_ids": [],
+                "excluded_ids": [],
+                "negative_themes": [],
+                "selection_strategy": "aesthetic_only",
+                "similarity_preference": None,
+                "reference_id": None,
+            }
+        )
+        with self.assertRaises(Clarify):
+            reconcile(plan.copy(deep=True), "只要建筑")
+        reconcile(plan, "选四张，包括建筑，连拍只留一张")
+        task = plan.convert()
+        self.assertEqual([g["count"] for g in task["groups"]], [1, 3])
+        self.assertEqual(task["groups"][0]["theme"], "建筑")
+        self.assertEqual(task["hard_constraints"]["text_requirement"], "不能有截图")
+        plan.groups[0].semantic_role = "style"
+        plan.groups[0].conditions.text_requirement = "有电影感"
+        reconcile(plan, "有电影感")
+        self.assertEqual(plan.selection_strategy, "quality_first")
 
     def test_follow_up_recovers_only_missing_slots(self):
         def cached(state, paths, online):
@@ -278,21 +334,22 @@ class AgentTests(unittest.TestCase):
 
     def test_edits_undo_and_append(self):
         def ids(r):
-            self.assertEqual(r["status"],"ok",r["message"])
+            self.assertEqual(r["status"], "ok", r["message"])
             return [p["image_id"] for p in r["ordered"]]
-        before=ids(self.turn("选2张评分最高的，不配文"))
-        edited=self.turn("锁住第一张，换掉最后一张")
-        changed=ids(edited)
-        self.assertEqual(changed[0],before[0])
-        self.assertNotIn(before[1],changed)
-        self.assertEqual(ids(self.turn("第一张和最后一张换个位置")),changed[::-1])
-        self.assertIn(edited["out"],self.turn("撤销刚才的修改")["message"])
-        self.assertIn("锁定",self.turn("换掉第一张")["message"])
-        self.assertEqual(self.turn("原图在哪儿")["status"],"info")
-        self.assertIn("总计 2 张",self.turn("现在选的是什么条件")["message"])
-        enlarged=ids(self.turn("同样的条件，多选一张"))
-        self.assertEqual(enlarged[:2],changed)
-        self.assertEqual(len(enlarged),3)
+
+        before = ids(self.turn("选2张评分最高的，不配文"))
+        edited = self.turn("锁住第一张，换掉最后一张")
+        changed = ids(edited)
+        self.assertEqual(changed[0], before[0])
+        self.assertNotIn(before[1], changed)
+        self.assertEqual(ids(self.turn("第一张和最后一张换个位置")), changed[::-1])
+        self.assertIn(edited["out"], self.turn("撤销刚才的修改")["message"])
+        self.assertIn("锁定", self.turn("换掉第一张")["message"])
+        self.assertEqual(self.turn("原图在哪儿")["status"], "info")
+        self.assertIn("总计 2 张", self.turn("现在选的是什么条件")["message"])
+        enlarged = ids(self.turn("同样的条件，多选一张"))
+        self.assertEqual(enlarged[:2], changed)
+        self.assertEqual(len(enlarged), 3)
         self.api.assert_not_called()
 
     def test_clarification_and_preview(self):

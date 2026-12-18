@@ -12,10 +12,17 @@ from pydantic.v1 import Field, StrictStr, root_validator
 from src import ROOT
 from src.agent.collection import MONTH, calendar_scope, collection_request
 from src.agent.edits import positions as parse_positions
-from src.agent.language import AMBIGUOUS, NO_CAPTION, NO_FACE, DEDUP, normalize, date_span
+from src.agent.language import (
+    AMBIGUOUS,
+    DEDUP,
+    NO_CAPTION,
+    NO_FACE,
+    date_span,
+    normalize,
+)
 from src.models.vlm_model import VisionConfig
 from src.modules.assessment import write_json
-from src.modules.request_parser import PROMPT, Plan, response_schema
+from src.modules.request_parser import PROMPT, Plan, Segment, response_schema
 from src.modules.selection_request import Quota, Request, Schema
 from src.modules.text_review import digest
 
@@ -48,7 +55,7 @@ class Scope(Schema):
     start: date | None = None
     end: date | None = None
     extra_dates: list[date] = Field(default_factory=list)
-    import_batch: int | None = Field(None,ge=1)
+    import_batch: int | None = Field(None, ge=1)
     # Minutes on the camera's wall clock. A wrapping range spans midnight.
     after: int = Field(0, ge=0, le=1439)
     before: int = Field(1439, ge=0, le=1439)
@@ -137,74 +144,83 @@ def explicit_quotas(text):
 
 def quick_plan(query, previous, today):
     """Only handle commands whose complete meaning can be consumed locally."""
-    query=normalize(query)
+    query = normalize(query)
     if DEDUP.search(query):
-        clean=DEDUP.sub("",query).strip(" ，,。!")
+        clean = DEDUP.sub("", query).strip(" ，,。!")
         if previous and not clean:
-            task=Job.parse_obj(previous)
-            task.action="select" if task.action=="select" else "post"
+            task = Job.parse_obj(previous)
+            task.action = "select" if task.action == "select" else "post"
         else:
-            task=quick_plan(clean,previous,today)
+            task = quick_plan(clean, previous, today)
         if task:
-            task.request.avoid_bursts=True
-            if task.request.selection_strategy=="balanced" and not task.request.theme and not task.request.groups:
-                task.request.selection_strategy="aesthetic_only"
+            task.request.avoid_bursts = True
+            if (
+                task.request.selection_strategy == "balanced"
+                and not task.request.theme
+                and not task.request.groups
+            ):
+                task.request.selection_strategy = "aesthetic_only"
         return task
     if AMBIGUOUS.search(query):
         raise Clarify("想选几张？请回复一个确定的数量，例如「4张」。")
-    if re.search(r"(?<!\d)(?:0+|零)张",query) and not re.search(r"最多|至多|恰好",query):
+    if re.search(r"(?<!\d)(?:0+|零)张", query) and not re.search(r"最多|至多|恰好", query):
         raise ValueError("至少要选一张照片。")
-    query=NO_CAPTION.sub("只选片",query)
-    query=NO_FACE.sub("不露脸",query)
-    query=query.replace("没人","无人")
+    query = NO_CAPTION.sub("只选片", query)
+    query = NO_FACE.sub("不露脸", query)
+    query = query.replace("没人", "无人")
     q = re.sub(r"[\s，,。！!]", "", query)
-    if re.search("无人|不要人",q) and re.search("必须有人|一定要有人",q):
+    if re.search("无人|不要人", q) and re.search("必须有人|一定要有人", q):
         raise ValueError("同时要求无人和有人，请明确希望有几个人入镜。")
     if q in ("只评分", "只打分", "给所有照片打分"):
         return Job(request=Request(count=1), action="assess")
     if previous:
         job = Job.parse_obj(previous)
         job.action = "post" if job.action != "select" else "select"
-        if parse_positions(q,job,number,NUMBER):
+        if parse_positions(q, job, number, NUMBER):
             return job
-        job.keep,job.replace=[],[]
-        if q in ("解除锁定","取消锁定","全部解锁"):
-            job.request.hard_constraints.required_ids=[]
+        job.keep, job.replace = [], []
+        if q in ("解除锁定", "取消锁定", "全部解锁"):
+            job.request.hard_constraints.required_ids = []
             return job
-        relative=re.fullmatch(rf"(?:同样的条件|条件不变|其他不变)?(再加|增加|多选|少选|减少|减掉)({NUMBER})张",q)
+        relative = re.fullmatch(
+            rf"(?:同样的条件|条件不变|其他不变)?(再加|增加|多选|少选|减少|减掉)({NUMBER})张", q
+        )
         if relative:
-            delta=number(relative[2])*(-1 if relative[1] in ("少选","减少","减掉") else 1)
-            n=job.request.count+delta
-            job.append=delta>0
-            if n<=0:
+            delta = number(relative[2]) * (-1 if relative[1] in ("少选", "减少", "减掉") else 1)
+            n = job.request.count + delta
+            job.append = delta > 0
+            if n <= 0:
                 raise ValueError("至少需要保留一张照片。")
-            if job.request.groups and len(job.request.groups)>1:
-                from src.modules.selection_request import Group, Filters
-                free=next((g for g in job.request.groups if g.filters.category=="不限"),None)
+            if job.request.groups and len(job.request.groups) > 1:
+                from src.modules.selection_request import Filters, Group
+
+                free = next((g for g in job.request.groups if g.filters.category == "不限"), None)
                 if free:
-                    free.count+=delta
-                    if free.count<0:
+                    free.count += delta
+                    if free.count < 0:
                         raise ValueError("张数不足以保留所有分组，请说明可以减少哪一类。")
                     if not free.count:
                         job.request.groups.remove(free)
-                elif delta>0:
-                    job.request.groups.append(Group(theme="同范围补充",count=delta,filters=Filters(category="不限")))
+                elif delta > 0:
+                    job.request.groups.append(
+                        Group(theme="同范围补充", count=delta, filters=Filters(category="不限"))
+                    )
                 else:
                     raise ValueError("请说明可以减少哪一类。")
-                job.request.count=n
-                job.layout="auto" if job.layout=="grid" else job.layout
+                job.request.count = n
+                job.layout = "auto" if job.layout == "grid" else job.layout
                 return Job.parse_obj(job.dict())
-            q=f"改成{n}张"
-        rewrite=re.fullmatch(r"(?:再来一版|重写|重新写|换个)(?:文案|配文)([^张]*)",q)
+            q = f"改成{n}张"
+        rewrite = re.fullmatch(r"(?:再来一版|重写|重新写|换个)(?:文案|配文)([^张]*)", q)
         if rewrite:
-            job.action="caption"
-            job.tone=rewrite[1] or job.tone
+            job.action = "caption"
+            job.tone = rewrite[1] or job.tone
             return job
-        batch = re.fullmatch(r"(?:补录|导入)(?:的照片)?(?:只用|只要|只选|用)?第("+NUMBER+r")批",q)
+        batch = re.fullmatch(r"(?:补录|导入)(?:的照片)?(?:只用|只要|只选|用)?第(" + NUMBER + r")批", q)
         if batch:
             if not job.scope.extra_dates:
                 raise ValueError("上次任务没有按文件日期补录的照片。")
-            job.scope.import_batch=number(batch[1])
+            job.scope.import_batch = number(batch[1])
             return Job.parse_obj(job.dict())
         if q in ("换一组", "换一批", "全部换掉", "重新选一组"):
             job.replace = list(range(1, job.request.count + 1))
@@ -251,9 +267,15 @@ def quick_plan(query, previous, today):
     if q[: count.start()].endswith(("至少", "至多", "最多", "第")):
         return None
     n = number(count[1])
-    search=re.fullmatch(rf"(?:帮我)?(?:搜搜|搜索|搜|找找|搜一下|找)(?:看)?(?:出)?(?:最像)?(?:{NUMBER})张(?:关于|像|有关)?(.+?)(?:的照片|的图片|的候选|的图|的)?[?？]?",q)
-    if search and not re.search(r"不要|不许|不含|不露脸|只选片|排除|没有|不能|至少|最多|必须|只要|文案|配文|张|[月日号]|排序|横图|竖图|昨天|今天|不想|除了|不带|别|隐私",search[1]):
-        return Job(request=Request(count=n,theme=search[1],search_only=True),action="select")
+    search = re.fullmatch(
+        rf"(?:帮我)?(?:搜搜|搜索|搜|找找|搜一下|找)(?:看)?(?:出)?(?:最像)?(?:{NUMBER})张(?:关于|像|有关)?(.+?)(?:的照片|的图片|的候选|的图|的)?[?？]?",
+        q,
+    )
+    if search and not re.search(
+        r"不要|不许|不含|不露脸|只选片|排除|没有|不能|至少|最多|必须|只要|文案|配文|张|[月日号]|排序|横图|竖图|昨天|今天|不想|除了|不带|别|隐私",
+        search[1],
+    ):
+        return Job(request=Request(count=n, theme=search[1], search_only=True), action="select")
     collection = collection_request(query, n, today)
     if collection:
         return Job.parse_obj(collection)
@@ -261,26 +283,27 @@ def quick_plan(query, previous, today):
     tone = "自然、简短"
     order = "auto"
     if "按评分排序" in text:
-        order="score"
-        text=text.replace("按评分排序","")
+        order = "score"
+        text = text.replace("按评分排序", "")
     just_select = "只选片" in text or "不配文" in text
-    text = text.replace("只选片","").replace("不配文","")
+    text = text.replace("只选片", "").replace("不配文", "")
     # A caption suffix must never swallow an image constraint.
     no_face = "不露脸" in text
-    text = text.replace("不露脸","")
+    text = text.replace("不露脸", "")
     tone_match = re.search(r"(?:配文|文案)(?:要|用|写得|像)?([^张]{1,60})$", text)
     if tone_match and not re.search(
-        r"排序|人|无人|选片|竖图|横图|多样|重选|拍摄|尼康|佳能|相机|今天|昨天|至少|最多|照片|截图|不要选|张", tone_match[1]
+        r"排序|人|无人|选片|竖图|横图|多样|重选|拍摄|尼康|佳能|相机|今天|昨天|至少|最多|照片|截图|不要选|张",
+        tone_match[1],
     ):
         tone = tone_match[1]
         text = text[: tone_match.start()]
     if "按时间排序" in text or "按拍摄时间排序" in text:
-        if order=="score":
+        if order == "score":
             raise Clarify("按拍摄时间还是按评分排序？")
         order = "time"
         text = text.replace("按时间排序", "").replace("按拍摄时间排序", "")
     text, quotas = explicit_quotas(text)
-    text,scope=date_span(text,today,number)
+    text, scope = date_span(text, today, number)
     if not scope:
         scope = calendar_scope(text, today)
         if scope and not scope.get("extra_dates"):
@@ -323,18 +346,23 @@ def quick_plan(query, previous, today):
             camera[0], camera[0]
         )
         text = text.replace(camera[0], "", 1)
-    hard = {"has_visible_face":False} if no_face else {}
-    for token,field,tag in [
-        ("夜景","time_of_day","night"),("室外","environment","outdoor"),("户外","environment","outdoor"),
-        ("室内","environment","indoor"),("白天","time_of_day","daytime"),("日落","time_of_day","sunset"),
-        ("有倒影","visual_elements","reflection"),("有剪影","visual_elements","silhouette"),
+    hard = {"has_visible_face": False} if no_face else {}
+    for token, field, tag in [
+        ("夜景", "time_of_day", "night"),
+        ("室外", "environment", "outdoor"),
+        ("户外", "environment", "outdoor"),
+        ("室内", "environment", "indoor"),
+        ("白天", "time_of_day", "daytime"),
+        ("日落", "time_of_day", "sunset"),
+        ("有倒影", "visual_elements", "reflection"),
+        ("有剪影", "visual_elements", "silhouette"),
     ]:
         if token in text:
-            include=hard.setdefault("include",{})
-            if field in include or re.search(r"(?:别|不要|排除|不想|没有|不是|不选)"+token,text):
+            include = hard.setdefault("include", {})
+            if field in include or re.search(r"(?:别|不要|排除|不想|没有|不是|不选)" + token, text):
                 return None
-            include[field]=[tag]
-            text=text.replace(token,"")
+            include[field] = [tag]
+            text = text.replace(token, "")
     for token, field, value in [
         ("不要有人", "max_people", 0),
         ("不要人", "max_people", 0),
@@ -380,6 +408,10 @@ def quick_plan(query, previous, today):
 
 
 GUIDE = """
+分组的 count 合计必须严格等于总数。无数量的“都带点”是最低覆盖，余量用 category=不限。
+用户给出的比喻和情绪写入视觉偏好 theme，不可凭比喻限定拍摄日期、地点或人物身份。
+style 组必须使用有相关性权重的策略。aesthetic_only 仅限明确只按审美分排序的请求。
+不露脸、不要截图等否定限制放到全局硬条件，不能仅作为负向偏好。只选片不需要配文。
 用日期范围筛选整次活动，绝不让单图文字判断日期、旅行归属、审美质量或代表性。
 用户同时给出月份和误标日期时，scope.start/end 表示原月份，额外日期由本地程序处理。
 当要求不同照片分别覆盖普通题材且张数足够，用 groups 为每个题材分配一张，多余位置使用 category=不限。
@@ -399,6 +431,91 @@ tone 填配文要求。layout 为 auto、flow 或 grid，grid 只适用九张。
 只有明确摄影师署名才填 photographer，未知字符串填空。无法从照片确定真实城市、私人关系或摄影者身份时
 在 questions 要求提供可判断的条件。不要用画面光线推断时间。不要擅自放宽硬条件。
 """
+
+
+def reconcile(selection, query):
+    """Repair representation errors only where user constraints remain intact."""
+    changes = []
+    groups = selection.groups
+    if DEDUP.search(query):
+        for f in [selection.hard_constraints] + [item.conditions for item in groups + selection.quotas]:
+            # Pairwise repetition is handled by the solver. A single image cannot prove it.
+            clauses = re.split(r"[，,；;。]", f.text_requirement or "")
+            visual = [
+                x
+                for x in clauses
+                if x.strip()
+                and not re.fullmatch(
+                    r"(?:且)?(?:不与其他照片构成|不选择|排除|避免|不要|不选)?(?:近似)?连拍(?:重复)?(?:画面|照片)?",
+                    x.strip(),
+                )
+            ]
+            f.text_requirement = "；".join(visual) or None
+    used = set()
+    for i, g in enumerate(groups, 1):
+        f = g.conditions
+        label = (
+            g.theme.strip()
+            or f.category
+            or g.description.strip()
+            or f.scene
+            or (f.text_requirement or "").strip()
+        )
+        if not label and not f.filters():
+            raise Clarify(f"第 {i} 组缺少可判断的条件，请说明想选什么内容。")
+        name = label or f"第 {i} 组"
+        while name in used:
+            name += f" ({i})"
+        g.theme = name
+        used.add(name)
+        if (
+            g.semantic_role == "style"
+            and f.scene
+            and re.search("像|氛围|仿佛|感觉|风格", query)
+            and not re.search("只选|一定|必须|仅限|只要", query)
+        ):
+            # An inferred setting from a metaphor is not a required scene.
+            f.scene = None
+            changes.append("氛围作为偏好，不限定模型联想到的具体场景。")
+    remaining = selection.count - sum(g.count for g in groups)
+    if groups and remaining:
+        flexible = re.search(
+            "带点|都要有|都来点|兼顾|都得有|至少|包括|包含|其余|剩下|剩余|各来点|都要一点", query
+        )
+        if remaining < 0 or not flexible or re.search("只能|全部|全是|仅限|恰好|只要|必须都是", query):
+            sizes = "、".join(f"{g.theme} {g.count} 张" for g in groups)
+            raise Clarify(
+                f"当前总数 {selection.count} 张，分组为{sizes}。请说明每组各几张，或哪些可以重叠。"
+            )
+        free = next((g for g in groups if g.conditions.filters() == {"category": "不限"}), None)
+        if free:
+            free.count += remaining
+        else:
+            groups.append(
+                Segment(
+                    theme="其他符合条件的照片",
+                    count=remaining,
+                    description="",
+                    semantic_role="required",
+                    conditions={
+                        "category": "不限",
+                        "scene": None,
+                        "orientation": None,
+                        "min_people": None,
+                        "max_people": None,
+                        "text_requirement": None,
+                    },
+                )
+            )
+        changes.append(f"保留各题材最低数量，其余 {remaining} 张仍遵守全局条件。")
+    if selection.selection_strategy == "aesthetic_only" and any(
+        g.semantic_role == "style" for g in groups
+    ):
+        if re.search("只按|纯审美|仅按", query):
+            raise Clarify("只按审美分排序，还是同时考虑风格？")
+        selection.selection_strategy = "quality_first"
+        changes.append("兼顾画面风格与审美评分。")
+    return changes
 
 
 def model_plan(query, previous, size, today):
@@ -424,7 +541,7 @@ def model_plan(query, previous, size, today):
                     "photographer": {"type": "string"},
                     "weekend": {"type": "boolean"},
                 },
-                "required": [k for k in Scope.__fields__ if k not in ("extra_dates","import_batch")],
+                "required": [k for k in Scope.__fields__ if k not in ("extra_dates", "import_batch")],
             },
         }
     )
@@ -454,7 +571,11 @@ def model_plan(query, previous, size, today):
     selection = Plan.parse_obj({key: data.pop(key) for key in Plan.__fields__})
     if selection.questions:
         raise Clarify("；".join(selection.questions))
-    job = Job(request=selection.convert(), **data)
+    changes = reconcile(selection, query)
+    try:
+        job = Job(request=selection.convert(), **data)
+    except ValueError as exc:
+        raise Clarify("模型给出的选片条件存在冲突，请明确总张数、必选题材和可选偏好。") from exc
     dates = calendar_scope(query, today)
     if dates and (dates.get("extra_dates") or not (job.scope.start or job.scope.end)):
         job.scope = Scope.parse_obj({**job.scope.dict(), **dates})
@@ -467,8 +588,8 @@ def model_plan(query, previous, size, today):
         if old.extra_dates and (job.scope.start, job.scope.end) == (old.start, old.end):
             job.scope.extra_dates = old.extra_dates
             job.scope.import_batch = old.import_batch
-    if NO_CAPTION.search(query) and job.action=="post":
-        job.action="select"
+    if NO_CAPTION.search(query) and job.action == "post":
+        job.action = "select"
     elif re.search(r"生成.{0,15}(?:文案|配文)|写.{0,10}文案", query) and job.action == "select":
         job.action = "post"
     # Never lose explicit numeric limits when a model omits a constraint.
@@ -478,7 +599,7 @@ def model_plan(query, previous, size, today):
         job.request.quotas.append(rule)
     job = Job.parse_obj(job.dict())
     write_json(cache, json.loads(job.json()))
-    return job, {"planner": "model", "usage": payload.get("usage")}
+    return job, {"planner": "model", "usage": payload.get("usage"), "changes": changes}
 
 
 def respond(config, body):
