@@ -84,6 +84,17 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(quick_plan("从去年2月选两张", None, today).scope.end, date(2025, 2, 28))
         self.assertEqual(quick_plan("选12月19日的两张", None, today).scope.start, today)
 
+    def test_spoken_requests(self):
+        plan=self.turn("救命，帮我挑 ４ 张竖着的，按评分从高到低，先别写文案！",preview=True)["job"]
+        self.assertEqual((plan["action"],plan["order"]),("select","score"))
+        self.assertEqual(plan["request"]["hard_constraints"]["orientation"],"vertical")
+        plan=self.turn("选2张，文案别太长，不要露脸",preview=True)["job"]
+        self.assertFalse(plan["request"]["hard_constraints"]["has_visible_face"])
+        self.assertEqual(self.turn("选3张横图，至少2张竖图")["status"],"blocked")
+        self.assertEqual(self.turn("选三四张好看的")["status"],"clarify")
+        self.assertEqual(self.turn("3张",preview=True)["job"]["request"]["count"],3)
+        self.score.assert_not_called()
+
     def test_file_day_only_for_explicit_exceptions(self):
         extra = self.photos / "4.jpg"
         Image.new("RGB", (100, 150), "red").save(extra)

@@ -11,6 +11,7 @@ from pydantic.v1 import Field, StrictStr, root_validator
 
 from src import ROOT
 from src.agent.collection import MONTH, calendar_scope, collection_request
+from src.agent.language import AMBIGUOUS, NO_CAPTION, NO_FACE, normalize
 from src.models.vlm_model import VisionConfig
 from src.modules.assessment import write_json
 from src.modules.request_parser import PROMPT, Plan, response_schema
@@ -132,6 +133,14 @@ def explicit_quotas(text):
 
 def quick_plan(query, previous, today):
     """Only handle commands whose complete meaning can be consumed locally."""
+    query=normalize(query)
+    if AMBIGUOUS.search(query):
+        raise Clarify("想选几张？请回复一个确定的数量，例如「4张」。")
+    if re.search(r"(?<!\d)(?:0+|零)张",query) and not re.search(r"最多|至多|恰好",query):
+        raise ValueError("至少要选一张照片。")
+    query=NO_CAPTION.sub("只选片",query)
+    query=NO_FACE.sub("不露脸",query)
+    query=query.replace("没人","无人")
     q = re.sub(r"[\s，,。！!]", "", query)
     if q in ("只评分", "只打分", "给所有照片打分"):
         return Job(request=Request(count=1), action="assess")
@@ -188,14 +197,24 @@ def quick_plan(query, previous, today):
         return Job.parse_obj(collection)
     text = q[: count.start()] + q[count.end() :]
     tone = "自然、简短"
+    order = "auto"
+    if "按评分排序" in text:
+        order="score"
+        text=text.replace("按评分排序","")
+    just_select = "只选片" in text or "不配文" in text
+    text = text.replace("只选片","").replace("不配文","")
+    # A caption suffix must never swallow an image constraint.
+    no_face = "不露脸" in text
+    text = text.replace("不露脸","")
     tone_match = re.search(r"(?:配文|文案)(?:要|用|写得|像)?([^张]{1,60})$", text)
     if tone_match and not re.search(
-        r"排序|不要人|选片|竖图|横图|多样|重选|拍摄|尼康|佳能|相机|今天|昨天", tone_match[1]
+        r"排序|人|无人|选片|竖图|横图|多样|重选|拍摄|尼康|佳能|相机|今天|昨天|至少|最多|照片|截图|不要选|张", tone_match[1]
     ):
         tone = tone_match[1]
         text = text[: tone_match.start()]
-    order = "auto"
     if "按时间排序" in text or "按拍摄时间排序" in text:
+        if order=="score":
+            raise Clarify("按拍摄时间还是按评分排序？")
         order = "time"
         text = text.replace("按时间排序", "").replace("按拍摄时间排序", "")
     text, quotas = explicit_quotas(text)
@@ -240,7 +259,7 @@ def quick_plan(query, previous, today):
             camera[0], camera[0]
         )
         text = text.replace(camera[0], "", 1)
-    hard = {}
+    hard = {"has_visible_face":False} if no_face else {}
     for token, field, value in [
         ("不要有人", "max_people", 0),
         ("不要人", "max_people", 0),
@@ -269,9 +288,8 @@ def quick_plan(query, previous, today):
         if token in text:
             text = text.replace(token, "")
             strategy = name
-    just_select = "只选片" in text or "不配文" in text
     text = re.sub(
-        r"只选片|不配文|帮我|请|从|里面|相机|拍摄|拍的|拍|用|选出|挑选|选择|挑|选|照片|图片|的|里|给我|发朋友圈",
+        r"只选片|不配文|帮我|请|从|里面|相机|拍摄|拍的|拍|用|选出|挑选|选择|挑|选|照片|图片|的|里|给我|发朋友圈|好看|相册",
         "",
         text,
     )

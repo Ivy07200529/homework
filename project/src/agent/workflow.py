@@ -17,6 +17,7 @@ from langgraph.graph import END, START, StateGraph
 from PIL import Image
 
 from src import ROOT
+from src.agent.language import AMBIGUOUS, check_scope, normalize, validate_job
 from src.agent.planner import NUMBER, Clarify, Job, model_plan, number, quick_plan
 from src.agent.writing import generate
 from src.assess import EXTENSIONS
@@ -128,11 +129,16 @@ def plan(s):
         ]
         return {"status": "info", "message": "\n".join(lines)}
     today = datetime.now(SHANGHAI).date()
-    query = s["query"]
+    query = normalize(s["query"])
+    check_scope(query)
     if s.get("pending"):
         if re.fullmatch(rf"({NUMBER})张?", query):
-            original = re.sub(r"几张|一些", "", s["pending"])
-            query = original + query.removesuffix("张") + "张"
+            amount = query.removesuffix("张") + "张"
+            original = normalize(s["pending"])
+            if AMBIGUOUS.search(original):
+                query = AMBIGUOUS.sub(amount, original, count=1)
+            else:
+                query = re.sub(r"几张|一些", "", original) + amount
         else:
             query = s["pending"] + "\n用户补充：" + query
     job = resume_job(query, failed, previous)
@@ -158,14 +164,11 @@ def plan(s):
             failed if failed and re.search("之前|刚才|上次|缺|改成|放宽|同一|这次", query) else previous
         )
         job, planning = model_plan(query, context.get("job"), len(previous.get("ordered", [])), today)
-    if any(q.minimum > job.request.count for q in job.request.quotas):
-        raise ValueError("单项配额下限超过总张数，请调整数量。")
+    validate_job(job)
     if any(pos < 1 or pos > len(previous.get("ordered", [])) for pos in job.replace + job.keep):
         raise ValueError("图号超出上一轮范围，请按展示顺序指定图号。")
     if job.action in ("layout", "caption") and not previous.get("ordered"):
         raise ValueError("当前会话还没有入选照片，请先选片。")
-    if job.action != "assess" and job.layout == "grid" and job.request.count != 9:
-        raise ValueError("九宫格需要 9 张。可改成拼贴或调整张数。")
     if job.action in ("caption", "layout") and (job.replace or job.keep):
         raise ValueError("换图与锁图需要重新选片，请先单独指定要换的照片。")
     if job.action in ("layout", "caption"):
