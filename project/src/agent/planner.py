@@ -11,7 +11,7 @@ from pydantic.v1 import Field, StrictStr, root_validator
 
 from src import ROOT
 from src.agent.collection import MONTH, calendar_scope, collection_request
-from src.agent.language import AMBIGUOUS, NO_CAPTION, NO_FACE, normalize
+from src.agent.language import AMBIGUOUS, NO_CAPTION, NO_FACE, normalize, date_span
 from src.models.vlm_model import VisionConfig
 from src.modules.assessment import write_json
 from src.modules.request_parser import PROMPT, Plan, response_schema
@@ -47,6 +47,7 @@ class Scope(Schema):
     start: date | None = None
     end: date | None = None
     extra_dates: list[date] = Field(default_factory=list)
+    import_batch: int | None = Field(None,ge=1)
     # Minutes on the camera's wall clock. A wrapping range spans midnight.
     after: int = Field(0, ge=0, le=1439)
     before: int = Field(1439, ge=0, le=1439)
@@ -147,6 +148,12 @@ def quick_plan(query, previous, today):
     if previous:
         job = Job.parse_obj(previous)
         job.action = "post" if job.action != "select" else "select"
+        batch = re.fullmatch(r"(?:补录|导入)(?:的照片)?(?:只用|只要|只选|用)?第("+NUMBER+r")批",q)
+        if batch:
+            if not job.scope.extra_dates:
+                raise ValueError("上次任务没有按文件日期补录的照片。")
+            job.scope.import_batch=number(batch[1])
+            return Job.parse_obj(job.dict())
         if q in ("换一组", "换一批", "全部换掉", "重新选一组"):
             job.replace = list(range(1, job.request.count + 1))
             return job
@@ -218,9 +225,11 @@ def quick_plan(query, previous, today):
         order = "time"
         text = text.replace("按时间排序", "").replace("按拍摄时间排序", "")
     text, quotas = explicit_quotas(text)
-    scope = calendar_scope(text, today)
-    if scope and not scope.get("extra_dates"):
-        text = MONTH.sub("", text)
+    text,scope=date_span(text,today,number)
+    if not scope:
+        scope = calendar_scope(text, today)
+        if scope and not scope.get("extra_dates"):
+            text = MONTH.sub("", text)
     if "周末" in text:
         scope["weekend"] = True
         text = text.replace("周末", "")
@@ -349,7 +358,7 @@ def model_plan(query, previous, size, today):
                     "photographer": {"type": "string"},
                     "weekend": {"type": "boolean"},
                 },
-                "required": [k for k in Scope.__fields__ if k != "extra_dates"],
+                "required": [k for k in Scope.__fields__ if k not in ("extra_dates","import_batch")],
             },
         }
     )
@@ -391,6 +400,7 @@ def model_plan(query, previous, size, today):
         old = Job.parse_obj(previous).scope
         if old.extra_dates and (job.scope.start, job.scope.end) == (old.start, old.end):
             job.scope.extra_dates = old.extra_dates
+            job.scope.import_batch = old.import_batch
     if re.search(r"生成.{0,15}(?:文案|配文)|写.{0,10}文案", query) and job.action == "select":
         job.action = "post"
     # Never lose explicit numeric limits when a model omits a constraint.

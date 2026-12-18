@@ -106,9 +106,24 @@ class AgentTests(unittest.TestCase):
         result = workflow.scan(state)
         self.assertEqual(result["paths"], [extra])
         self.assertEqual(result["file_dates"], {str(extra): "2026-12-19"})
+        other=self.photos/"5.jpg"
+        Image.new("RGB",(100,150),"blue").save(other)
+        os.utime(other,(stamp+3600,stamp+3600))
+        job.scope.import_batch=2
+        self.assertEqual(workflow.scan(state)["paths"],[other])
+        job.scope.import_batch=None
         job.scope.extra_dates = []
         with self.assertRaisesRegex(ValueError, "只有 0 张"):
             workflow.scan(state)
+
+    def test_relative_dates(self):
+        today=date(2026,1,1)
+        for q,start,end in [
+            ("上个月","2025-12-01","2025-12-31"),("最近7天","2025-12-26","2026-01-01"),
+            ("今年五月","2026-05-01","2026-05-31"),("3月20号到22号","2026-03-20","2026-03-22"),
+            ("去年12月30日到1月1日","2025-12-30","2026-01-01")]:
+            job=quick_plan("挑两张"+q+"的照片，不配文",None,today)
+            self.assertEqual((str(job.scope.start),str(job.scope.end)),(start,end))
 
     def test_follow_up_recovers_only_missing_slots(self):
         def cached(state, paths, online):

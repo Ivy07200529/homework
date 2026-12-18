@@ -1,6 +1,7 @@
 """Conservative normalization shared by local and model-backed planning."""
 import re
 import unicodedata
+from datetime import date, timedelta
 
 NO_CAPTION = re.compile(r"(?:先)?(?:不需要|不用|不要|别|不)(?:再|给我)?(?:生成|写|加|配)?(?:文案|配文)|只选片")
 NO_FACE = re.compile(r"(?:不许|不能|不要|不想|别|不)(?:有|出现|露出|露)(?:任何|清晰的?)?(?:正脸|人脸|脸)")
@@ -11,11 +12,45 @@ def normalize(text):
     text = unicodedata.normalize("NFKC",text).strip()
     text = re.sub(r"^(?:救命|拜托了?|麻烦你|麻烦|求求了|求求你)[,!\s]*","",text)
     text = re.sub(r"(?<=\d)\s+(?=张|月|日|号|点|天)", "", text)
+    months = "一 二 三 四 五 六 七 八 九 十 十一 十二".split()
+    text = re.sub(r"(?<![一二两三四五六七八九十])([一二三四五六七八九十]{1,2})月",
+        lambda m: str(months.index(m[1])+1)+"月" if m[1] in months else m[0],text)
     text = re.sub(r"(?:横着的|横向的?|横屏|横构图)(?:照片|图片)?", "横图",text)
     text = re.sub(r"(?:竖着的|竖向的?|竖屏|竖构图)(?:照片|图片)?", "竖图",text)
     text = re.sub(r"按(?:拍摄)?时间(?:先后)?排(?:序)?", "按时间排序", text)
     text = re.sub(r"按(?:审美)?评?分(?:数)?(?:从高到低|降序|排序)", "按评分排序", text)
     return text
+
+
+def date_span(text,today,number):
+    interval = re.search(r"(?:(\d{4})年|(今年|去年|前年))?(\d{1,2})月(\d{1,2})[号日]?(?:到|至|[-~—])(?:(\d{1,2})月)?(\d{1,2})[号日]?",text)
+    relative = re.search(r"(最近|过去|近)([一二两三四五六七八九十\d]+)(天|周)|上个月|本月|这个月|上周|这周|本周",text)
+    if interval:
+        year=int(interval[1]) if interval[1] else today.year-{None:0,"今年":0,"去年":1,"前年":2}[interval[2]]
+        start=date(year,int(interval[3]),int(interval[4]))
+        month=int(interval[5] or interval[3])
+        end=date(year+int(month<start.month),month,int(interval[6]))
+        match=interval
+    elif relative:
+        match=relative
+        end=today
+        if relative[2]:
+            days=number(relative[2])*(7 if relative[3]=="周" else 1)
+            if days<1 or days>today.toordinal():
+                raise ValueError("请选择有效的时间范围。")
+            start=today-timedelta(days=days-1)
+        elif "月" in relative[0]:
+            if relative[0]=="上个月":
+                end=today.replace(day=1)-timedelta(days=1)
+            start=end.replace(day=1)
+        else:
+            start=today-timedelta(days=today.weekday())
+            if relative[0]=="上周":
+                end=start-timedelta(days=1)
+                start-=timedelta(days=7)
+    else:
+        return text,{}
+    return text[:match.start()]+text[match.end():],{"start":start,"end":end}
 
 
 def check_scope(text):

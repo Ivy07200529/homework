@@ -190,7 +190,7 @@ def plan(s):
 def scan(s):
     job = s["job"]
     hard = job.request.hard_constraints
-    paths, skipped, file_dates = [], [], {}
+    paths, skipped, file_dates, imports = [], [], {}, []
     for path in sorted(s["album"].rglob("*")):
         if path.suffix.lower() not in EXTENSIONS or not path.is_file():
             continue
@@ -222,9 +222,28 @@ def scan(s):
                 paths.append(path)
                 if file_day:
                     file_dates[str(path)] = file_day.isoformat()
+                    imports.append((timestamp,str(path)))
         except (OSError, ValueError, Image.DecompressionBombError):
             skipped.append(path.name)
     notes = [f"无法读取 {len(skipped)} 张：{', '.join(skipped[:5])}"] if skipped else []
+    batches=[]
+    for timestamp,name in sorted(imports):
+        stamp=datetime.fromtimestamp(timestamp,SHANGHAI)
+        if not batches or timestamp-last>1800 or stamp.date()!=prior_day:
+            batches.append({"start":stamp.isoformat(timespec="minutes"),"paths":[]})
+        batches[-1]["paths"].append(name)
+        last,prior_day=timestamp,stamp.date()
+    if job.scope.import_batch:
+        if job.scope.import_batch>len(batches):
+            raise ValueError(f"仅找到 {len(batches)} 批可补录的文件，请检查批次。")
+        allowed=set(batches[job.scope.import_batch-1]["paths"])
+        paths=[p for p in paths if str(p) not in file_dates or str(p) in allowed]
+        file_dates={k:v for k,v in file_dates.items() if k in allowed}
+    if len(batches)>1:
+        summary="、".join(f"第{i}批 {b['start'][:16]} 共{len(b['paths'])}张" for i,b in enumerate(batches,1))
+        notes.append("文件时间分为多批，可能来自不同活动："+summary+"。可说「补录只用第一批」。")
+        if s.get("progress"):
+            s["progress"](notes[-1])
     if job.scope.extra_dates:
         notes.append(
             f"范围内 {len(paths)} 张，含 {len(file_dates)} 张按指定补录文件日期纳入，原拍摄时间仍为未知。"
@@ -238,7 +257,7 @@ def scan(s):
         if job.scope.extra_dates:
             dates += "，另含 " + "、".join(map(str, job.scope.extra_dates))
         s["progress"](f"{dates}  候选 {len(paths)} 张".strip())
-    write_json(s["out"] / "scope.json", {"paths": [str(p) for p in paths], "file_dates": file_dates})
+    write_json(s["out"] / "scope.json", {"paths": [str(p) for p in paths], "file_dates": file_dates,"import_batches":batches})
     if len(paths) < job.request.count:
         raise ValueError(
             f"按拍摄时间、设备和尺寸预筛后只有 {len(paths)} 张，需要 {job.request.count} 张。"
