@@ -3,6 +3,7 @@ import re
 import unicodedata
 from datetime import date, timedelta
 
+DEDUP = re.compile(r"连拍(?:的)?(?:只留|只选|留|选)(?:一|1)张|(?:不要|别)(?:选)?(?:重复|连拍|太像的|相似的)|去重")
 NO_CAPTION = re.compile(r"(?:先)?(?:不需要|不用|不要|别|不)(?:再|给我)?(?:生成|写|加|配)?(?:文案|配文)|只选片")
 NO_FACE = re.compile(r"(?:不许|不能|不要|不想|别|不)(?:有|出现|露出|露)(?:任何|清晰的?)?(?:正脸|人脸|脸)")
 AMBIGUOUS = re.compile(r"(?<![零一二两三四五六七八九十\d])([一二两三四五六七八九])([一二两三四五六七八九])张|(\d+)\s*(?:到|至|~|-|或)\s*(\d+)张")

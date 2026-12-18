@@ -14,10 +14,10 @@ from typing import TypedDict
 
 from filelock import FileLock, Timeout
 from langgraph.graph import END, START, StateGraph
-from PIL import Image
+from PIL import Image, ImageDraw, ImageOps
 
 from src import ROOT
-from src.agent.language import AMBIGUOUS, check_scope, normalize, validate_job
+from src.agent.language import AMBIGUOUS, DEDUP, check_scope, normalize, validate_job
 from src.agent.planner import NUMBER, Clarify, Job, model_plan, number, quick_plan
 from src.agent.writing import generate
 from src.assess import EXTENSIONS
@@ -70,6 +70,7 @@ def result_location(previous, failed):
             ("成品", "post/post.png"),
             ("配文", "post/caption.txt"),
             ("拼图", "post/collage.png"),
+            ("候选预览","candidates.jpg"),
             ("选片清单", "selection.json"),
             ("分析结果", "assessments.json"),
         ):
@@ -164,6 +165,8 @@ def plan(s):
             failed if failed and re.search("之前|刚才|上次|缺|改成|放宽|同一|这次", query) else previous
         )
         job, planning = model_plan(query, context.get("job"), len(previous.get("ordered", [])), today)
+    if DEDUP.search(query):
+        job.request.avoid_bursts=True
     validate_job(job)
     if any(pos < 1 or pos > len(previous.get("ordered", [])) for pos in job.replace + job.keep):
         raise ValueError("图号超出上一轮范围，请按展示顺序指定图号。")
@@ -226,6 +229,8 @@ def scan(s):
         except (OSError, ValueError, Image.DecompressionBombError):
             skipped.append(path.name)
     notes = [f"无法读取 {len(skipped)} 张：{', '.join(skipped[:5])}"] if skipped else []
+    if job.request.search_only:
+        notes.append(f"本地语义检索「{job.request.theme}」只返回相似候选，未确认内容，可能完全不匹配。请看预览核对。")
     batches=[]
     for timestamp,name in sorted(imports):
         stamp=datetime.fromtimestamp(timestamp,SHANGHAI)
@@ -363,6 +368,23 @@ def assess(s):
     return {"rows": rows, "notes": s["notes"]}
 
 
+def contact_sheet(rows,target):
+    columns=min(4,len(rows))
+    # Bound memory even on a request for the whole library.
+    rows=rows[:40]
+    sheet=Image.new("RGB",(columns*264,((len(rows)+columns-1)//columns)*224),"#faf9f5")
+    draw=ImageDraw.Draw(sheet)
+    for i,row in enumerate(rows):
+        x,y=(i%columns)*264,(i//columns)*224
+        with Image.open(row["image_path"]) as original:
+            original.draft("RGB",(250,186))
+            preview=ImageOps.exif_transpose(original)
+            preview.thumbnail((250,186))
+            sheet.paste(preview,(x+(264-preview.width)//2,y+6+(186-preview.height)//2))
+        draw.text((x+10,y+195),f"#{i+1:02}     AP {row['aesthetic_score']:.2f}",fill="#222222")
+    sheet.save(target,quality=90)
+
+
 def select(s):
     job = s["job"]
     task = job.request.copy(deep=True)
@@ -393,6 +415,8 @@ def select(s):
         if result.get("filled"):
             s["notes"].append("仅在原范围内补足：" + str(result["filled"]))
     write_json(s["out"] / "selection.json", result)
+    if result.get("near_duplicate_pairs"):
+        s["notes"].append(f"检测到 {len(result['near_duplicate_pairs'])} 对近似画面，每对最多选一张。")
     if not result["constraints_satisfied"]:
         raise ValueError(
             "；".join(result["unmet_constraints"])
@@ -410,7 +434,18 @@ def select(s):
         ordered = [next(new) if uid in removed else by_id[uid] for uid in old]
     if len(ordered) != task.count or len({r["image_id"] for r in ordered}) != task.count:
         raise ValueError("选片数量或去重检查失败")
-    return {"selection": result, "ordered": ordered, "job": job, "notes": s["notes"]}
+    message=""
+    if job.action=="select":
+        if job.order=="score":
+            ordered=sorted(ordered,key=lambda r:-r["aesthetic_score"])
+        if job.order=="time":
+            if any(not r["metadata"]["captured_at"] for r in ordered):
+                raise ValueError("有入选照片缺少拍摄时间，请改用评分排序。")
+            ordered=sorted(ordered,key=lambda r:datetime.fromisoformat(r["metadata"]["captured_at"]).replace(tzinfo=None))
+        preview=s["out"]/"candidates.jpg"
+        contact_sheet(ordered,preview)
+        message=f"候选预览（前 {min(len(ordered),40)} 张）：{preview}\n清单：{s['out']/'selection.json'}"
+    return {"selection": result, "ordered": ordered, "job": job, "notes": s["notes"],"message":message}
 
 
 def reuse(s):

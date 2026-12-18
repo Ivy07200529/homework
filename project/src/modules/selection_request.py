@@ -122,6 +122,8 @@ class Quota(Schema):
 
 class Request(Schema):
     count: Positive
+    avoid_bursts: StrictBool = False
+    search_only: StrictBool = False
     theme: StrictStr = ""
     groups: list[Group] = Field(default_factory=list)
     quotas: list[Quota] = Field(default_factory=list)
@@ -153,6 +155,8 @@ class Request(Schema):
         return v
 
     def weights(self):
+        if self.search_only:
+            return 0.,1.,0.
         a, b, c = WEIGHTS[self.selection_strategy]
         mode = self.similarity_preference
         if mode and self.selection_strategy != "aesthetic_only":

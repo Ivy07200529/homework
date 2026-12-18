@@ -86,6 +86,7 @@ class LocalSelection:
         rows, self.skipped = prepare(assessments)
         self.pending, self.problems = [], []
         self.shortages = {}
+        self.conflicts = []
         self.rows, self.edges, self.bounds = [], [], []
         self.counts = [g.count for g in t.groups] or [t.count]
         self.labels = [g.theme for g in t.groups] or [t.theme or "all"]
@@ -158,6 +159,11 @@ class LocalSelection:
             if len(definite) < q.minimum:
                 self.problems.append(f"{q.name}: 下限 {q.minimum}，已确认 {len(definite)}")
         self.pool = sorted(eligible)
+        if t.avoid_bursts and not self.problems:
+            from src.modules.bursts import near_pairs
+            for i,j in near_pairs(self.rows,self.pool,self.vector):
+                self.conflicts.append([self.rows[i]["image_id"],self.rows[j]["image_id"]])
+                self.bounds.append((set(),{i,j},0,1))
         self.provisional = set()
         if (self.mode == "vision" and not self.problems and t.weights()[1]
                 and any(g.semantic_role == "style" for g in t.groups)):
@@ -225,14 +231,15 @@ class LocalSelection:
         t = self.task
         a,b,c = {"adaptive": t.weights(), "fixed_g": WEIGHTS["balanced"],
                  "random": (0.,0.,0.), "top_k": (1.,0.,0.)}[method]
-        grouped = bool(t.groups or t.quotas)
+        grouped = bool(t.groups or self.bounds)
         result = dict(status="infeasible", method=method, reasoning_mode=self.mode,
                       solver="milp" if grouped else "greedy", request=t.dict(),
                       count=t.count, query=t.theme, weights=dict(quality=a,relevance=b,similarity=c),
                       constraints_satisfied=False, unmet_constraints=list(self.problems),
                       selected_ids=[], selected=[], selected_photos=[], pending_reviews=self.pending,
                       skipped=self.skipped, api_usage=self.usage, text_reviews=list(self.reviews.values()),
-                      style_scores=self.style_scores, group_shortages=self.shortages)
+                      style_scores=self.style_scores, group_shortages=self.shortages,
+                      near_duplicate_pairs=self.conflicts)
         if self.problems:
             return result
         raw, rel = {}, {}
@@ -271,6 +278,8 @@ class LocalSelection:
         else:
             chosen, scores = greedy(self.edges,self.required,t.count,values,self.sims,gamma)
         if not chosen:
+            if self.conflicts:
+                result["unmet_constraints"].append("检测到近似连拍，减少张数或取消去重后重试")
             result["unmet_constraints"].append("分组、配额和必选条件无法同时满足；请检查候选重叠与待确认项")
             return result
         unique = {i for i,_ in chosen}
@@ -296,6 +305,8 @@ class LocalSelection:
                 reason += f" {c*refs.get(i,sim):+.3f}"
             if (i,g) in portraits:
                 reason += "，人物主体优先"
+            if t.search_only:
+                reason = f"CLIP 余弦相似度 {raw[i,g]:.3f}，仅供核对，非匹配概率"
             if g == random_group:
                 reason = "原范围内随机补位，保留全局约束"
             detail = dict(image_id=row["image_id"], image_path=row["image_path"], group=self.labels[g],

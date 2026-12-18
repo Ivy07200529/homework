@@ -11,7 +11,7 @@ from pydantic.v1 import Field, StrictStr, root_validator
 
 from src import ROOT
 from src.agent.collection import MONTH, calendar_scope, collection_request
-from src.agent.language import AMBIGUOUS, NO_CAPTION, NO_FACE, normalize, date_span
+from src.agent.language import AMBIGUOUS, NO_CAPTION, NO_FACE, DEDUP, normalize, date_span
 from src.models.vlm_model import VisionConfig
 from src.modules.assessment import write_json
 from src.modules.request_parser import PROMPT, Plan, response_schema
@@ -135,6 +135,18 @@ def explicit_quotas(text):
 def quick_plan(query, previous, today):
     """Only handle commands whose complete meaning can be consumed locally."""
     query=normalize(query)
+    if DEDUP.search(query):
+        clean=DEDUP.sub("",query).strip(" ，,。!")
+        if previous and not clean:
+            task=Job.parse_obj(previous)
+            task.action="select" if task.action=="select" else "post"
+        else:
+            task=quick_plan(clean,previous,today)
+        if task:
+            task.request.avoid_bursts=True
+            if task.request.selection_strategy=="balanced" and not task.request.theme and not task.request.groups:
+                task.request.selection_strategy="aesthetic_only"
+        return task
     if AMBIGUOUS.search(query):
         raise Clarify("想选几张？请回复一个确定的数量，例如「4张」。")
     if re.search(r"(?<!\d)(?:0+|零)张",query) and not re.search(r"最多|至多|恰好",query):
@@ -199,6 +211,9 @@ def quick_plan(query, previous, today):
     if q[: count.start()].endswith(("至少", "至多", "最多", "第")):
         return None
     n = number(count[1])
+    search=re.fullmatch(rf"(?:帮我)?(?:搜搜|搜索|搜|找找|搜一下|找)(?:看)?(?:出)?(?:最像)?(?:{NUMBER})张(?:关于|像|有关)?(.+?)(?:的照片|的图片|的候选|的图|的)?[?？]?",q)
+    if search and not re.search(r"不要|不许|不含|不露脸|只选片|排除|没有|不能|至少|最多|必须|只要|文案|配文|张|[月日号]|排序|横图|竖图|昨天|今天|不想|除了|不带|别|隐私",search[1]):
+        return Job(request=Request(count=n,theme=search[1],search_only=True),action="select")
     collection = collection_request(query, n, today)
     if collection:
         return Job.parse_obj(collection)

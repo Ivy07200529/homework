@@ -62,6 +62,23 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.turn("改成3张")["trace"][2]["score_hits"], 4)
         self.assertEqual(self.score.call_count, 4)
 
+    def test_search_and_bursts(self):
+        # Photos 0/1 match the query best despite lower AP. Simulate a burst pair.
+        def vector(row):
+            i=int(Path(row["image_path"]).stem)
+            return np.array([[1.,0.],[.99,.1],[.6,.8],[0.,1.]][i])
+        with patch("src.modules.selection._image_vector",side_effect=vector),patch(
+            "src.modules.selection._text_vector",return_value=np.array([1.,0.])),patch(
+            "src.modules.bursts.thumbnail",return_value=np.ones(100)):
+            a=self.turn("搜2张吉他手的照片")
+            b=self.turn("搜2张吉他手的照片，连拍只留一张")
+        for result,expected in ((a,["0","1"]),(b,["0","2"])):
+            self.assertEqual(result["status"],"ok",result["message"])
+            self.assertEqual([Path(row["image_path"]).stem for row in result["ordered"]],expected)
+            self.assertTrue((Path(result["out"])/"candidates.jpg").is_file())
+            self.assertIn("未确认",result["notes"][0])
+        self.api.assert_not_called()
+
     def test_trip_calendar_and_coverage(self):
         today = date(2026, 12, 19)
         job = quick_plan(TRIP, None, today)
