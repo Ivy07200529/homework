@@ -1,6 +1,210 @@
 # PhotoCurator · 照片评分、视觉理解、智能选片与九宫格配文
 
-这个目录提供照片分析、智能选片、朋友圈策划和图文导出四个入口。`assess_photos()` 用 **Aesthetic Predictor V2.5** 在本地 CPU 打分，按需调用 **GPT-6 Luna** 提取视觉属性、描述和中文简评。智能选片模块结合 Chinese-CLIP、分组约束与可选的 GPT 复核生成选片结果。`make_moment()` 根据九张入选照片的文字描述决定顺序和配文。`compose()` 按指定顺序导出九宫格、九张单图和一段短文。网页和 LangGraph 编排待接入。
+**组会演示**　[技术架构、流程图与 186 张南京旅行实测](docs/AGENT_DEMO.md) · [组员首次安装](#组员首次安装) · [启动本机网页](#本机网页-demo) · [100 张旅行场景推演](TRAVEL_SIMULATION.md)
+
+这个目录提供照片分析、智能选片、朋友圈策划和图文导出四个入口。`assess_photos()` 用 **Aesthetic Predictor V2.5** 在本地 CPU 打分，按需调用 **GPT-6 Luna** 提取视觉属性、描述和中文简评。智能选片模块结合 Chinese-CLIP、分组约束与可选的 GPT 复核生成选片结果。`make_moment()` 根据九张入选照片的文字描述决定顺序和配文。`compose()` 按指定顺序导出九宫格、九张单图和一段短文。新增的 LangGraph 控制层已接通四个模块，支持对话式调整。第一版网页与命令行共用同一套 Agent。
+
+## 本机网页 Demo
+
+在已完成下方依赖与模型准备的项目目录里执行以下命令。
+
+```powershell
+conda activate AI4Img
+python -m src.web
+```
+
+用浏览器打开 [PhotoCurator](http://127.0.0.1:8765/)。端口占用时可以改用 `python -m src.web --port 8766`，并访问相应地址。前台运行时按 Ctrl+C 停止。前端使用原生 HTML、CSS、JavaScript，无需 Node 构建。仅供单机演示，绑定回环地址，没有多用户权限隔离，请勿对公网开放。
+
+1. 启动时自动扫描 `photos/`。新相册首次准备后尝试生成最多 9 张的样片，有历史结果则优先恢复。9 张只是初始展示数量。点击刷新可重新索引，原有作品不会因新增照片自动重选。
+2. 也可以点「导入照片」创建独立相册。支持 JPEG（含部分相机 MPO 主画面）、PNG、WebP，单文件不超过 60 MiB、8000 万像素。导入会在 `.local/web_imports/` 留下按内容哈希命名的副本，相同内容合并。需要按原文件日期补录时建议直接使用原目录，浏览器导入副本的文件时间会变化。
+3. 在选片助手里输入「选6张评分最高的，最好2张樱花，最好有咖啡，可选小鹿，尽量避开街景，不配文」。也可以用「添加条件」逐项输入。点「预览计划」检查解析，再发送。预览不执行选片，在线模式下解析本身可能计费。
+4. 点击照片看大图和理由，拖动交换位置，或输入「第一张和第三张交换位置」。锁定保留入选资格，单独锁定和解除锁定保持当前顺序。换图会保留其他位置。试试「锁定第一张」「换掉第二张」「撤销」。可在历史记录中回看最近 30 个成功版本。
+5. 只选片时先点「生成配文」，再从「导出成品」预览并保存 PNG。网页会话保存在 `outputs/agent/web_<相册标识>/`，主相册为 `web_main`，成品在各轮 `post/post.png`。相册副本、缩略图、缓存和历史会保留在本机，不自动清除，勿提交私人数据或 .env。
+
+**隐私与能力边界**　网页每次加载或切换相册后默认本地模式，视觉内容判断依赖已有描述和标签。全新相册可以先按评分筛选，缺少视觉证据可能导致硬条件无法满足。开启在线模式后，复杂规划、缺少缓存的照片缩略图和配文素材可能发送到 .env 配置的第三方接口并计费。密钥只由后端读取。CLI 默认允许联网，请按需使用 `--offline`。
+
+### 大相册并发分析
+
+网页相册下拉框会列出 `photos/` 下的一级目录。把一次旅行放在独立目录中，选中它就能单独查看或继续编辑。浏览器导入的副本仍然独立保存。
+
+```powershell
+conda activate AI4Img
+$env:PHOTO_VISION_WORKERS = "12"
+python -m src.agent.album --photos photos/nanjin --vision --workers 12
+python -m src.agent --photos photos/nanjin --session trip
+```
+
+**上面两条 Python 命令允许在线处理。** 使用前检查相册里的截图、票据、聊天记录和人像。在线预分析会把目录中每张尚无缓存的不同图片转换为最长边 1280 像素的 JPEG 并发送给配置的服务商，可能计费。只希望本地运行时，第一条去掉 `--vision`，第二条加 `--offline`。已有缓存的文字复核也能离线复用。
+
+视觉并发默认 12，可在启动前设置环境变量 PHOTO_VISION_WORKERS（1–24），相册命令的 --workers 优先。CPU 评分保持串行，缩略图解码一次一张，网络等待与本地计算可以重叠。每批按文件内容去重，结果按原顺序关联。接口限流时暂停该批次的新请求，瞬时网络错误及 5xx 最多重试两次，结构不合格的响应重试一次，鉴权错误停止派发后续请求。超时重试可能重复计费。文字复核另用最多 4 路并发，每批至多 20 条。
+
+相册命令在 `.local/albums/*.vision.json` 留下最近一批的耗时、峰值、每次尝试及可用的 token 数据。Agent 执行新视觉请求时会在当轮目录生成 `vision_*.json`。中断后重新运行可复用已成功保存的结果。网络批次耗时与所有请求耗时之和不同，首次本地评分和向量计算也会影响总时间。
+
+### 先准备相册，再反复选片
+
+```powershell
+python -m src.agent.album --photos photos
+python -m src.agent --photos photos --offline --session trip
+```
+
+第一条命令提取 EXIF、AP 分和 Chinese-CLIP 图片向量，复用已有视觉缓存。用 `--no-clip` 可跳过向量准备。只有明确希望向视觉 API 发送缺失描述的缩略图时才执行 `python -m src.agent.album --photos photos --vision`。网页启动已自动执行本地准备。
+
+相册清单在 `.local/albums/`，按路径、文件大小、修改时间和系统文件时间判断能否复用，配合模型版本和内容哈希缓存。重新索引时只收录当前文件，新增和变动文件重新检查。选片与换位仍有文件校验、求解和渲染开销。可在 `turn.json` 的 trace 查看 index_hits 和各阶段耗时。
+
+| 用户说法 | 处理方式 |
+|---|---|
+| 至少1张樱花、排除人物 | 硬配额，无法确认或无法满足时给出原因 |
+| 最好2张樱花 | should，每次命中加 0.60，达到目标停止加分 |
+| 可选小鹿 | nice_to_have，每次命中加 0.24，达到目标停止加分 |
+| 尽量避开街景 | avoid，每个已知匹配扣 0.60，无法保证完全排除 |
+
+这些权重是组合优化的默认值，不改变 AP 原始分数。偏好可重叠，按已有标签和描述近似匹配，不主动为每条偏好逐图发起请求。硬条件与偏好建议分句输入。可在 `selection.json` 和 `turn.json` 的 preferences 核对候选数、命中数和原因。完整案例见 [100 张关西旅行照片推演](TRAVEL_SIMULATION.md)。
+
+```mermaid
+flowchart TD
+    A[本地目录或网页导入] --> B[相册索引 EXIF / AP / CLIP]
+    B --> C[(本机清单与视觉缓存)]
+    D[网页或 CLI] --> E[LangGraph 解析需求与会话]
+    E --> F[日期 / 设备 / 尺寸预筛]
+    C --> F
+    F --> G[复用分析或按需在线补充]
+    G --> H[硬约束校验与偏好优化]
+    H -->|不可行| I[说明缺口并等待调整]
+    I --> E
+    H -->|只选片| J[候选图与选片说明]
+    H -->|生成作品| K[排序 / 配文 / 排版]
+    E -->|换位或改文案| L[核验并复用上轮照片]
+    L --> K
+    J --> M[版本记录与反馈]
+    K --> M
+```
+
+网页服务和后台任务队列在 `src/web/__main__.py`，界面位于 `src/web/static/`。索引在 `src/agent/album.py`，工作流在 `src/agent/workflow.py`，偏好证据匹配和组合求解分别在 `src/modules/preferences.py`、`src/modules/selection_solver.py`。回归测试命令为 `python -m unittest discover -s tests`。
+
+## 用 Agent 连续选片与修改
+
+> 参见[早期迭代记录与限制](AGENT_TRIALS.md)。首次试用推荐 `python -m src.agent --offline --session demo`。CLI 默认在线模式可能将缩略图、照片描述、需求或任务参数发给配置的第三方接口。含私人内容的相册请优先使用离线模式。
+
+### 先搜候选，再微调
+
+| 你可以说 | Agent 会做什么 |
+|---|---|
+| 搜3张演唱会现场舞台上的鼓手，连拍只留一张 | 本机 Chinese-CLIP 按语义排序，导出带编号的 `candidates.jpg`，最多预览前 40 张。语义相近并不能证明满足条件 |
+| 选3张夜景，不露脸，评分最高的，只选片 | 根据视觉记录筛选，未知人脸状态不通过。分享前仍需人工确认 |
+| 选3张上个月的竖图，按时间排，不配文 | 读取相机时间。也支持最近7天、上周、今年五月、3月20号到22号等 |
+| 补录只用第一批 | 同一补录日期内按文件时间分批，间隔超过 30 分钟另起一批。批次只作线索，不能证明一次活动 |
+| 锁住第一张，换掉第二和第四张 | 按上次展示位置执行。锁图持续生效，可说“解除锁定” |
+| 第二张和最后一张换个位置 | 复用原有照片，不重新评分。仅选片的会话仍只导出候选 |
+| 同样的条件，多选两张 | 保留已有顺序，新增照片排在末尾。原条件无法满足时提示调整 |
+| 撤销刚才的修改 | 用相同相册的上一个成功检查点恢复结果。支持连续撤销，旧版没有检查点的历史无法恢复 |
+| 现在选的是什么条件、原图在哪儿、结果在哪里 | 分别查看任务摘要、原图路径、输出路径 |
+| 再来一版文案，像发给朋友的，十个字以内 | 复用入选照片和已有拼图，校验配文长度。标点也计入，默认上限 40 字 |
+
+“搜”适合探索，即使相册里没有匹配对象，仍会返回相似候选。需要硬性条件时请使用“选”，必要时加 `--preview` 核对计划。离线模式无法确认的条件不会用相似度代替。在线模式的“只选片”跳过配文，视觉条件仍可能调用接口。
+
+明确说“别上传照片”或“只在本地处理”将使当前相册的本次会话进入本地模式，后续指令也会沿用，直到 `/new` 或 `--new`。为避免口语解析遗漏，涉及敏感相册时请始终使用 `--offline` 参数。预览不会改变会话模式。模型、相册、缓存和运行日志需留在本机。
+
+在项目目录激活 `AI4Img`。本机已经装好依赖。首次使用的新环境先按下方说明安装基础依赖和模型，再执行 `python -m pip install --target .local/packages -r requirements-agent.txt`，这一步需要 pip 自动解析 LangGraph 依赖。原有四个模块仍可单独运行。
+
+```powershell
+conda activate AI4Img
+python -m src.agent --session trip
+```
+
+进入对话后每次输入一句，等待出图后再继续。数字按**上次最终展示顺序**从 1 开始。`换掉第二张` 会排除原照片，并在本轮固定其余入选图片。`保留第一张` 将其 ID 设为后续选片的必选项。`换一组` 排除当前一组，需要足够的剩余候选。`为什么选这几张` 返回选片引擎记录的得分贡献。输入 `/new` 从新任务开始，`/exit` 退出。
+
+```text
+选六张，至少两张有人，最多一张横图，尽量多样，按时间排序
+为什么选这几张
+换掉第二张
+文案改得像发给朋友的消息，短一点
+改成4张
+```
+
+### 一次旅行的多题材选片
+
+在同一会话里依次输入下面的句子。第二句只在缺图时需要。可用 `--preview` 先检查范围、分组和文风。
+
+```text
+帮我选4张图代表我今年3月去看樱花的旅行，上传的图片中有一些时间信息错误的写成了12.19，这些图片也是那次旅行的。要求除了樱花的照片，也选一些吃的喝的和带人物的照片 都选最好看的。生成偏文艺风的文案
+无法确认的这一张，就随机选一张
+结果在哪里
+重新执行选片任务 还是按上次的要求选4张，你之前遇到的缺失的就从这次旅行中任选
+```
+
+1. [日期与题材解析](src/agent/collection.py) 将整月和用户明确补录的日期取并集。例中只考虑当年 3 月、当年 12 月 19 日。日常按 EXIF 拍摄时间筛选。仅当拍摄时间缺失且明确指定额外日期时，按上海时区核对文件修改日期和系统提供的创建日期。复制文件可能改变这些日期。请在 `scope.json` 的 `file_dates` 中核对，照片记录另有 `included_by_file_date`，原图与 `captured_at` 均不改写。
+2. 这次四个名额按樱花、食物、饮品、人物分配，日期只用于范围筛选。人物优先选择标注为人像的照片。其他有人经过的照片也可以候选。根据已有视觉描述、主体、物体和场景标签判断类别，未知信息不会当成已匹配。以 AP 分数和题材覆盖求解，按内容哈希去重。要求“最好看”时，若各组已有互不重复的最高分候选，跳过低于所有入选分数的未分析图。更高分的未知图仍需视觉分析。新相册首次使用可能需要较多请求。
+3. [补位处理](src/agent/recovery.py) 只在用户同意后放宽缺少的题材名额。固定其余已确认名额，再在原范围内随机填补，保留全局条件、配额、必选、禁选和总数。若仅允许补一张而缺两张，或硬条件没有可行解，会说明原因。已足额时询问补位只返回当前结果。
+4. “结果在哪里”在本地查找实际存在的成品、配文和清单，不改变当前任务。复跑时若图片内容、顺序、描述和文风一致，会复用上次的模型配文。输入“重写文案”可要求生成新版本。
+
+### 单次命令
+
+单次命令与对话模式共用会话。下面三个例子分别展示本地运行、只看计划、完整在线流程。第二、三条复用同一个需求和空白上下文，若当天参数一致，可命中规划缓存。
+
+```powershell
+python -m src.agent "从2026年5月5日下午3点左右尼康拍的照片里选2张" --offline --new --session exif
+python -m src.agent "选5张，至少两张有人，最多一张横图，偏好清新风格，配文轻松一点" --session weekend --new --preview
+python -m src.agent "选5张，至少两张有人，最多一张横图，偏好清新风格，配文轻松一点" --session weekend --new
+```
+
+| 参数 | 行为 |
+| --- | --- |
+| `query` | 可选中文需求，省略后进入连续对话 |
+| `--session` | 会话名，默认 `default`。不同相册或用户建议分开命名 |
+| `--photos` | 输入文件夹，默认项目 `photos/`，递归收集支持的图片 |
+| `--offline` | 只读本地模型、规则和缓存，缺少信息时提示补充。配文走本地短句，文风需要在线模型 |
+| `--preview` | 只解析计划，不读取照片。复杂要求可能调用文字 API |
+| `--new` | 忽略上一轮上下文，保留历史输出 |
+| `-h`、`--help` | 查看参数 |
+
+**在线调用**　默认读取项目 `.env`。复杂需求把用户指令和上次任务参数交给 `OPENAI_TEXT_MODEL`，未指定时用 `OPENAI_VISION_MODEL`。拍摄时间、设备、方向和尺寸会先在本地过滤。常规选片先取本地分数、主色与已有标签，缺少描述时仅对入选图补做视觉分析。人物、场景等硬条件或属性偏好可能需要分析全部预筛候选。视觉分析和按需风格复核会把缩略图发往配置的接口，配文使用编号文字和旧句。未命中的请求可能计费。`只评分` 可以单独做本地评分。`选4张，不配文` 可只取选片清单。
+
+### 控制层与数据流
+
+```mermaid
+flowchart TD
+    A[用户需求与上轮状态] --> B[本地指令或模型结构化规划]
+    B -->|缺条件| C[追问并等待下一轮]
+    C --> A
+    B -->|仅预览或解释| D[计划或得分依据]
+    B -->|新选片或改图| E[EXIF 与尺寸预筛]
+    E --> F[AP 评分与视觉缓存]
+    F -->|只评分| G[照片记录]
+    F --> H[题材匹配与约束求解，按需调用 CLIP 或文字复核]
+    H -->|不可行| I[保存失败计划与缺口，保留上一版]
+    I -->|用户允许补缺或要求重试| B
+    H -->|只选片| J[清单和理由]
+    H -->|生成成品| K[整理展示顺序并补充描述]
+    B -->|只改文案或顺序| L[核对上轮原图哈希]
+    L --> K
+    K --> M[生成或复用配文并校验引用]
+    M --> N[复用拼图或渲染九宫格与等比拼贴]
+    N --> O[保存成品与会话状态]
+    J --> O
+```
+
+- [规划器](src/agent/planner.py) 优先匹配完整的常用指令。复杂请求复用团队的结构化选片 Schema，校验数量和约束。单独的“至少两张有人”表示符合人数条件的图片数，可和横图等配额重叠。模糊时间“左右”默认前后 30 分钟，精确到分钟。“今天”使用上海日历，匹配以相机当地时间为准。`weekend` 对应周六和周日。
+- [相机信息](src/modules/metadata.py) 在 `assessments.json` 的 `metadata` 中记录 EXIF 原始拍摄时间、来源、厂商、型号、摄影师署名、镜头、焦距、光圈、ISO 和曝光秒数。保留可用的亚秒与时区，缺失项为 null。文件日期只用于上述明确补录的例外。真实城市定位和朋友身份需要额外信息。
+- [控制层](src/agent/workflow.py) 由 LangGraph 条件边选择下一步，优先复用成功结果。长度为 9 时默认使用九宫格并在文字齐全时调用词项排序，其他张数按原比例自动分行。指定时间、分数顺序或局部换图时优先遵守相应要求。`换掉第二张` 按展示位置替换，若还需要时间顺序，可再说“按时间排序”。
+- [任意张数配文](src/agent/writing.py) 将编号映射回照片 ID，检查单行、最多 40 字及引用范围。`source=writer` 代表采用了模型输出，`local` 表示离线或模型失败后使用本地短句。仅重写配文可复用上一轮拼图。模型输出的事实仍需人工核对。
+
+### 结果和后续接入
+
+每轮路径为 `outputs/agent/<会话名>/<时间戳>/`。`turn.json` 记录任务、执行节点耗时、缓存命中、实际展示顺序、文案来源和上轮目录。按执行分支生成 `plan.json`、`scope.json`、`assessments.json`、`selection.json`、`caption.json`、`compose.json` 与 `post/`。预筛后评分表可能只含本地信息，导出清单含补齐的入选图描述。`post/post.png` 为最终成品。
+
+会话根目录的 `current.json` 保存最近成功的选片或成品，`failed.json` 保存执行受阻的计划，`pending.json` 保存待澄清的问题。普通失败不覆盖成功记录，预览不改变会话。用 `/new` 或 `--new` 开始新任务会重置当前上下文，时间戳目录继续保留。同一会话同时只执行一轮。
+
+```python
+from src.agent.workflow import run_agent
+
+result = run_agent("选4张竖图，尽量多样", session="trip", offline=True)
+if result["status"] == "ok":
+    print(result["message"], result["ordered"])
+else:
+    print(result["status"], result["message"])
+```
+
+Python 入口也支持 `photos`、`preview`、`fresh` 和进度回调 `progress`。`clarify` 表示下一轮可以补充条件，`blocked` 表示执行受阻，`info` 表示查询已有结果。接入网页时由后端为不同用户分配独立的相册目录和会话名。
 
 ## 智能选片
 
@@ -137,12 +341,11 @@ Python 调用方可从 `src.compose` 导入 `compose`，传入上述字典和输
 
 ## 在这台电脑上运行
 
-本机已经配好 `AI4Img`、项目依赖、权重和一张公开测试图。打开 Anaconda PowerShell Prompt，进入本目录。后文命令都从 `project` 执行。
+安装好依赖和权重后，打开 Anaconda PowerShell Prompt，进入仓库中的 `project` 目录，把一张测试图片保存为 `photos/sample.jpg`。后文命令都从 `project` 执行。
 
 ```powershell
 conda activate AI4Img
-Set-Location -LiteralPath 'D:\dzp\now\BME1322_AI(BME)\proj\homework\project'
-python -m src.assess .local/sample.jpg --output outputs/sample.json
+python -m src.assess photos/sample.jpg --output outputs/sample.json
 Get-Content -Raw -Encoding UTF8 outputs/sample.json
 ```
 
@@ -325,9 +528,12 @@ random_result = random_baseline(rows, count=2, excluded_terms=["person", "人脸
 conda activate AI4Img
 python -c "import torch, torchvision; print(torch.__version__, torchvision.__version__)"
 python -m pip install --no-deps --target .local/packages -r requirements.txt
+python -m pip install "scipy>=1.9"
+python -m pip install --target .local/packages -r requirements-agent.txt
 python scripts/download_models.py
+python scripts/download_chinese_clip.py
 New-Item -ItemType Directory -Force photos,outputs
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 python -m unittest discover -s tests -v
 ```
 

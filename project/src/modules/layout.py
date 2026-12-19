@@ -1,7 +1,7 @@
 """Render an ordered 3-by-3 grid or a variable-length, uncropped spread."""
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 
 WIDTH, MARGIN, GAP = 1080, 36, 12
@@ -82,7 +82,19 @@ def _wrap(text, font):
     return "\n".join(line.strip() for line in lines if line.strip())
 
 
-def render_post(paths, caption, output_dir, *, font_path=None, layout="grid", fit="cover"):
+def captioned_image(collage, caption, font_path=None):
+    """Add copy to an existing collage so a rewrite can skip the original photos."""
+    font = _font(font_path)
+    lines = _wrap(caption.strip(), font)
+    height = collage.height + MARGIN + 52 * len(lines.splitlines())
+    post = Image.new("RGB", (WIDTH, height), PAPER)
+    post.paste(collage)
+    ImageDraw.Draw(post).multiline_text((MARGIN, collage.height), lines, font=font,
+                                       fill=INK, spacing=16, anchor="la")
+    return post
+
+
+def render_post(paths, caption, output_dir, *, font_path=None, layout="grid", fit="cover", preserve=()):
     """Write the grid/post, caption and, in grid mode, nine upload-ready tiles."""
     paths = [Path(p) for p in paths]
     if layout not in ("grid", "flow") or fit not in ("cover", "contain"):
@@ -106,33 +118,38 @@ def render_post(paths, caption, output_dir, *, font_path=None, layout="grid", fi
     bottom = boxes[-1][1] + boxes[-1][3]
     if bottom > 16000:
         raise ValueError("拼图过长，请分组导出")
-    font = _font(font_path)
-    lines = _wrap(caption.strip(), font)
     collage = Image.new("RGB", (WIDTH, bottom + MARGIN), PAPER)
     squares = []
     for path, (x, y, w, h) in zip(paths, boxes):
         with Image.open(path) as source:
+            if source.format == "JPEG":
+                # Decode only the resolution needed by the largest exported version.
+                target = WIDTH if layout == "grid" else max(w, h)
+                source.draft("RGB", (target, target))
             img = ImageOps.exif_transpose(source).convert("RGBA")
             if layout == "grid":
-                resize = ImageOps.fit if fit == "cover" else ImageOps.pad
-                img = resize(img, (WIDTH, WIDTH), method=Image.Resampling.LANCZOS)
+                if path in preserve and fit == "cover" and img.width != img.height:
+                    # Keep everyone in group portraits, including people at the edges.
+                    bg = ImageOps.fit(img, (WIDTH, WIDTH)).filter(ImageFilter.GaussianBlur(WIDTH/24))
+                    fg = ImageOps.contain(img, (WIDTH, WIDTH), method=Image.Resampling.LANCZOS)
+                    bg.paste(fg, ((WIDTH-fg.width)//2,(WIDTH-fg.height)//2),fg)
+                    img = bg
+                else:
+                    resize = ImageOps.fit if fit == "cover" else ImageOps.pad
+                    img = resize(img, (WIDTH, WIDTH), method=Image.Resampling.LANCZOS)
                 square = Image.new("RGB", img.size, PAPER)
                 square.paste(img, mask=img)
                 squares.append(square)
                 img = square
             img = img.resize((w, h), Image.Resampling.LANCZOS)
             collage.paste(img, (x, y), img if img.mode == "RGBA" else None)
-    post = Image.new("RGB", (WIDTH, bottom + 2 * MARGIN + 52 * len(lines.splitlines())), PAPER)
-    post.paste(collage)
-    draw = ImageDraw.Draw(post)
-    draw.multiline_text((MARGIN, bottom + MARGIN), lines, font=font, fill=INK,
-                        spacing=16, anchor="la")
+    post = captioned_image(collage, caption, font_path)
     out.mkdir(parents=True, exist_ok=True)
     if tiles:
         tiles[0].parent.mkdir(exist_ok=True)
         for square, destination in zip(squares, tiles):
             square.save(destination, quality=95, subsampling=0)
-    post.save(destinations[0])
-    collage.save(destinations[1])
+    post.save(destinations[0], compress_level=2)
+    collage.save(destinations[1], compress_level=2)
     destinations[2].write_text(caption.strip() + "\n", encoding="utf-8")
     return boxes

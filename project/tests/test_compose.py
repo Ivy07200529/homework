@@ -87,6 +87,24 @@ class ComposeTest(unittest.TestCase):
                 self.assertEqual(grid.getpixel((60, 60)), grid.getpixel((0, 0)))
                 self.assertEqual(grid.getpixel((200, 200)), (0, 40, 60))
 
+    def test_group_portrait_keeps_both_edges(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            frame = Image.new("RGB",(120,60),"white")
+            frame.paste("red",(0,0,12,60))
+            frame.paste("blue",(108,0,120,60))
+            frame.save(root/"group.png")
+            ids=list("123456789")
+            data={"selected_images":ids,"preserve_frame":["5"],
+                  "aesthetic_results":[{"image_id":i,"image_path":"group.png"} for i in ids]}
+            with patch("src.modules.layout._font", return_value=ImageFont.load_default()):
+                compose(data,root,base_dir=root,caption="Friends")
+            with Image.open(root/"tiles/05.jpg") as tile:
+                self.assertGreater(tile.getpixel((30,540))[0],240)
+                self.assertLess(tile.getpixel((30,540))[2],10)
+                self.assertGreater(tile.getpixel((1050,540))[2],240)
+                self.assertLess(tile.getpixel((1050,540))[0],10)
+
     def test_no_silent_grid_padding_or_truncation(self):
         for n in (8, 10):
             with self.assertRaisesRegex(ValueError, "恰好 9"):
