@@ -1,7 +1,7 @@
 """Render an ordered 3-by-3 grid or a variable-length, uncropped spread."""
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 
 WIDTH, MARGIN, GAP = 1080, 36, 12
@@ -94,7 +94,7 @@ def captioned_image(collage, caption, font_path=None):
     return post
 
 
-def render_post(paths, caption, output_dir, *, font_path=None, layout="grid", fit="cover"):
+def render_post(paths, caption, output_dir, *, font_path=None, layout="grid", fit="cover", preserve=()):
     """Write the grid/post, caption and, in grid mode, nine upload-ready tiles."""
     paths = [Path(p) for p in paths]
     if layout not in ("grid", "flow") or fit not in ("cover", "contain"):
@@ -128,8 +128,15 @@ def render_post(paths, caption, output_dir, *, font_path=None, layout="grid", fi
                 source.draft("RGB", (target, target))
             img = ImageOps.exif_transpose(source).convert("RGBA")
             if layout == "grid":
-                resize = ImageOps.fit if fit == "cover" else ImageOps.pad
-                img = resize(img, (WIDTH, WIDTH), method=Image.Resampling.LANCZOS)
+                if path in preserve and fit == "cover" and img.width != img.height:
+                    # Keep everyone in group portraits, including people at the edges.
+                    bg = ImageOps.fit(img, (WIDTH, WIDTH)).filter(ImageFilter.GaussianBlur(WIDTH/24))
+                    fg = ImageOps.contain(img, (WIDTH, WIDTH), method=Image.Resampling.LANCZOS)
+                    bg.paste(fg, ((WIDTH-fg.width)//2,(WIDTH-fg.height)//2),fg)
+                    img = bg
+                else:
+                    resize = ImageOps.fit if fit == "cover" else ImageOps.pad
+                    img = resize(img, (WIDTH, WIDTH), method=Image.Resampling.LANCZOS)
                 square = Image.new("RGB", img.size, PAPER)
                 square.paste(img, mask=img)
                 squares.append(square)

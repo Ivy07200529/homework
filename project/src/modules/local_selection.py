@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from src.modules import selection as clip
+from src.modules import preferences
 from src.modules.selection_request import WEIGHTS, Request, eligibility
 from src.modules.selection_solver import greedy, optimize
 
@@ -101,9 +102,9 @@ class LocalSelection:
             self.problems.append(str(exc))
             return
         hard = t.hard_constraints
-        if reasoning_mode != "local":
+        if reasoning_mode != "local" or any(f.text_requirement for f in [hard]+[x.filters for x in t.groups+t.quotas]):
             from src.modules.text_review import review
-            self.reviews, self.usage = review(rows, t)
+            self.reviews, self.usage = review(rows, t,cache_only=reasoning_mode=="local")
         for row in rows:
             uid = row["image_id"]
             if uid == t.reference_id:
@@ -231,7 +232,7 @@ class LocalSelection:
         t = self.task
         a,b,c = {"adaptive": t.weights(), "fixed_g": WEIGHTS["balanced"],
                  "random": (0.,0.,0.), "top_k": (1.,0.,0.)}[method]
-        grouped = bool(t.groups or self.bounds)
+        grouped = bool(t.groups or self.bounds or t.preferences)
         result = dict(status="infeasible", method=method, reasoning_mode=self.mode,
                       solver="milp" if grouped else "greedy", request=t.dict(),
                       count=t.count, query=t.theme, weights=dict(quality=a,relevance=b,similarity=c),
@@ -242,6 +243,7 @@ class LocalSelection:
                       near_duplicate_pairs=self.conflicts)
         if self.problems:
             return result
+        goals = preferences.goals(t,self.rows,self.pool) if method == "adaptive" else []
         raw, rel = {}, {}
         reference = self.ref if method == "adaptive" and c else None
         gamma = 0. if reference else c
@@ -267,7 +269,7 @@ class LocalSelection:
                 values[edge] = 0.
         if grouped:
             chosen, scores = optimize(self.edges,self.required,self.counts,self.bounds,
-                                      values,self.sims,gamma)
+                                      values,self.sims,gamma,goals)
             if chosen and random_group is not None:
                 # Freeze the confirmed assignments. Only draw from remaining feasible photos.
                 edges = [e for e in self.edges if e in chosen or e[1] == random_group]
@@ -283,6 +285,7 @@ class LocalSelection:
             result["unmet_constraints"].append("分组、配额和必选条件无法同时满足；请检查候选重叠与待确认项")
             return result
         unique = {i for i,_ in chosen}
+        result["preferences"] = preferences.audit(t,goals,unique)
         quotas = {q.name: dict(confirmed=len(unique & yes),possible=len(unique & maybe))
                   for q,(yes,maybe,_,_) in zip(t.quotas,self.bounds)}
         if not (len(unique) == len(chosen) == t.count and self.required <= unique
@@ -309,6 +312,11 @@ class LocalSelection:
                 reason = f"CLIP 余弦相似度 {raw[i,g]:.3f}，仅供核对，非匹配概率"
             if g == random_group:
                 reason = "原范围内随机补位，保留全局约束"
+            matched = [p.term for p,(ids,_,w) in zip(t.preferences,goals) if i in ids and w>0]
+            if matched:
+                reason += "，命中偏好 " + "、".join(matched)
+            if t.groups:
+                reason = f"用于「{self.labels[g]}」，" + reason
             detail = dict(image_id=row["image_id"], image_path=row["image_path"], group=self.labels[g],
                           aesthetic_score=ap[i], quality=float(quality[i]), topic_similarity=raw.get((i,g)),
                           relevance=rel.get((i,g)), similarity=refs.get(i,sim) if c else None,

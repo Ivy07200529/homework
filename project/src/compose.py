@@ -39,7 +39,9 @@ def compose(payload, output_dir, *, base_dir=".", font_path=None, layout="grid",
     validate_caption(draft, plan)
     paths = [Path(base_dir) / photos[i]["image_path"] for i in plan["display_order"]]
     boxes = render_post(paths, draft["caption"], output_dir, font_path=font_path,
-                        layout=layout, fit=fit)
+                        layout=layout, fit=fit,
+                        preserve={p for p,uid in zip(paths,plan["display_order"])
+                                  if uid in payload.get("preserve_frame",[])})
     return {"layout": dict(zip(order, boxes)), **draft}
 
 

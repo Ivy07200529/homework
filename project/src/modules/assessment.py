@@ -66,6 +66,12 @@ def _cached(path, compute):
         return value, False
 
 
+def vision_version(config):
+    signature = json.dumps([config.model, config.base_url, vlm_model.PROMPT,
+                            vlm_model.response_schema(), "jpeg1280-v1"], sort_keys=True)
+    return hashlib.sha256(signature.encode()).hexdigest()[:16]
+
+
 def _assess(path: Path, config: vlm_model.VisionConfig | None, cache_only=False) -> dict:
     data = path.read_bytes()
     image_id = hashlib.sha256(data).hexdigest()
@@ -110,9 +116,7 @@ def _assess(path: Path, config: vlm_model.VisionConfig | None, cache_only=False)
         if not config.key and not cache_only:
             result.update(status="partial", error="请在项目 .env 填写 OPENAI_API_KEY")
             return result
-        signature = json.dumps([config.model, config.base_url, vlm_model.PROMPT,
-                                vlm_model.response_schema(), "jpeg1280-v1"], sort_keys=True)
-        version = hashlib.sha256(signature.encode()).hexdigest()[:16]
+        version = vision_version(config)
         def analyze():
             if cache_only:
                 raise vlm_model.VisionError("本地尚无视觉缓存")
@@ -142,6 +146,11 @@ def assess_photos(image_paths: Iterable[str | Path], *, vision: bool = False,
     """Keep input order, including failed and duplicate photos."""
     if isinstance(image_paths, (str, Path)):
         image_paths = [image_paths]
+    if vision:
+        image_paths=list(image_paths)
+        if len(image_paths)>1:
+            from src.modules.vision_batch import analyze_batch
+            return analyze_batch(image_paths)[0]
     config = vlm_model.VisionConfig.read() if vision or cached_vision else None
     results = []
     for item in image_paths:

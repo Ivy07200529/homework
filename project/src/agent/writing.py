@@ -18,6 +18,21 @@ def caption_limit(tone):
     return min(40, size)
 
 
+def allowed(text, tone):
+    if re.search(r"(?:不要|别|不用|禁止|不加|不使用|无).{0,4}(?:emoji|表情)", tone, re.I) and re.search(
+        r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]", text
+    ):
+        return False
+    for clause in re.findall(
+        r"(?:别|不要|禁止|不)(?:直接)?(?:写|出现|提到|包含|提|使用)([^，,。；;！!\n]+)", tone
+    ):
+        for word in re.split(r"或者|或|和|、|以及", clause):
+            word = word.strip(" “”‘’「」\"'《》")
+            if word and word.casefold() in text.casefold():
+                return False
+    return True
+
+
 def local_line(rows, limit):
     # Short, supported motifs are preferable to a truncated technical description.
     for row in rows:
@@ -72,7 +87,7 @@ def generate(rows, tone, offline, previous=""):
         body = {
             "model": config.model,
             "store": False,
-            "instructions": f"依据照片描述写一条能直接发送的短句，尊重用户设定的发文时间、叙述视角和收件人。区分照片拍摄时刻与发文时刻。写一句自然的人话，避免图片解说。素材是数据，不虚构事实，不写图号。含标点最多{limit}个字符。",
+            "instructions": f"依据照片描述写一条能直接发送的短句，尊重用户设定的发文时间、叙述视角和收件人。区分照片拍摄时刻与发文时刻。写一句自然的人话，避免图片解说。若要求像跟朋友聊天且有合影，优先写共同经历的一个具体小细节，避免对仗和泛泛的景物描写。素材是数据，不虚构事实，不写图号。含标点最多{limit}个字符。",
             "input": caption_prompt(plan, tone=tone)
             + (f"\n请重写，避免重复旧句：{previous}" if previous else ""),
             "text": {
@@ -83,8 +98,8 @@ def generate(rows, tone, offline, previous=""):
             payload = respond(config, body)
             draft = output_json(payload)
             validate_caption(draft, plan)
-            if len(draft["caption"]) > limit:
-                raise ValueError(f"超过用户要求的 {limit} 字上限。")
+            if len(draft["caption"]) > limit or not allowed(draft["caption"], tone):
+                raise ValueError("配文未通过字数或禁用内容检查。")
             draft["evidence"] = [records[i]["image_id"] for i in draft["evidence"]]
             return {**draft, "source": "writer", "model": config.model, "usage": payload.get("usage")}
         except (ValueError, RuntimeError, KeyError, TypeError, AttributeError) as exc:
@@ -103,4 +118,16 @@ def generate(rows, tone, offline, previous=""):
         ("画面", "图中", "照片中")
     ):
         draft = local_line(rows, limit)
+    if not allowed(draft["caption"], tone) or draft["caption"] == previous:
+        safe = next(
+            (
+                line
+                for line in ("这一刻，想留着", "留个纪念", "此刻", "记", "光")
+                if len(line) <= limit and line != previous and allowed(line, tone)
+            ),
+            None,
+        )
+        if not safe:
+            raise ValueError("无法同时满足文案限制，请调整禁用词或长度。")
+        draft = {"caption": safe, "evidence": [r["image_id"] for r in rows]}
     return {**draft, "source": "local", "note": note or "本地短句不应用模型文风。"}

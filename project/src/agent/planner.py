@@ -22,6 +22,7 @@ from src.agent.language import (
 )
 from src.models.vlm_model import VisionConfig
 from src.modules.assessment import write_json
+from src.modules.preferences import Preference
 from src.modules.request_parser import PROMPT, Plan, Segment, response_schema
 from src.modules.selection_request import Quota, Request, Schema
 from src.modules.text_review import digest
@@ -144,9 +145,92 @@ def explicit_quotas(text):
     return remaining, [Quota.parse_obj(rule) for rule in limits.values()]
 
 
+def split_preferences(query):
+    """Only consume whole preference clauses. Leave mixed requirements to the model."""
+    pieces = re.split(r"[,，。；;\n]+", query)
+    keep, prefs = [], []
+    for piece in pieces:
+        clause = piece.strip()
+        match = re.fullmatch(
+            rf"(最好不要|最好别|最好|尽量有|优先|希望有|有的话|可选|如果有|顺便|尽量避开|尽量不要|少选)"
+            rf"(?:能有|有|来|选|放|带上)?(?:({NUMBER})张)?([^张，,。]+)",
+            clause,
+        )
+        conditional = re.fullmatch(rf"(.+?)如果(?:拍得好|合适|好看)也?(?:选|放|来)({NUMBER})张", clause)
+        if conditional:
+            term, amount = conditional.groups()
+            kind = "nice_to_have"
+        elif match:
+            marker, amount, term = match.groups()
+            kind = (
+                "avoid"
+                if marker in ("最好不要", "最好别", "尽量避开", "尽量不要", "少选")
+                else "nice_to_have"
+                if marker in ("有的话", "可选", "如果有", "顺便")
+                else "should"
+            )
+        else:
+            keep.append(piece)
+            continue
+        if (
+            re.search(
+                r"^(看|的|是|不要|别)|文案|配文|必须|至少|最多|禁止|不要|一定|只选|张|排序|拍摄|时间|横图|竖图|优先|和|但|也要|不露|别|还是|评分|审美|相似|重复|好看|同一|多样|协调|\\",
+                term,
+            )
+            or len(term) > 18
+        ):
+            keep.append(piece)
+            continue
+        prefs.append(Preference(term=term, priority=kind, count=number(amount or "一")))
+    return ",".join(keep).strip(","), prefs
+
+
 def quick_plan(query, previous, today):
     """Only handle commands whose complete meaning can be consumed locally."""
     query = normalize(query)
+    categories = "樱花|人物|饮品|食物|建筑|动物|街景|风景"
+    rule = re.search(
+        rf"(?:^|[,。;])(?:必须有|必须包含|至少有?|不要|排除)({NUMBER})?张?({categories})(?=[,。;]|$)",
+        query,
+    )
+    if rule:
+        core = query[: rule.start()] + query[rule.end() :]
+        excluded = bool(re.search("不要|排除", rule[0]))
+        if excluded and rule[1]:
+            return None
+        if core.strip(",。; "):
+            base = quick_plan(core.strip(",。; "), previous, today)
+        elif previous:
+            base = Job.parse_obj(previous)
+            base.action = "select" if base.action == "select" else "post"
+        else:
+            return None
+        if not base or base.action not in ("post", "select"):
+            return None
+        term = rule[2]
+        base.request.quotas.append(
+            Quota(
+                name=("排除" if excluded else "至少") + term,
+                filters={"category": term},
+                minimum=0 if excluded else number(rule[1] or "一"),
+                maximum=0 if excluded else None,
+            )
+        )
+        return Job.parse_obj(base.dict())
+    core, prefs = split_preferences(query)
+    if prefs:
+        if core:
+            base = quick_plan(core, previous, today)
+        elif previous:
+            base = Job.parse_obj(previous)
+            base.action = "select" if base.action == "select" else "post"
+        else:
+            return None
+        if not base or base.action not in ("post", "select") or base.request.search_only:
+            return None
+        terms = {p.term for p in prefs}
+        base.request.preferences = [p for p in base.request.preferences if p.term not in terms] + prefs
+        return base
     if DEDUP.search(query):
         clean = DEDUP.sub("", query).strip(" ，,。!")
         if previous and not clean:
@@ -421,6 +505,12 @@ def quick_plan(query, previous, today):
 
 
 GUIDE = """
+严格区分数量、硬性要求和偏好。必须、至少、绝不、不要等必须通过 hard_constraints、groups、quotas 执行。
+所有“最好、希望、尽量有”写入 preferences 的 should，“有就选、如果拍得好”用 nice_to_have，
+“尽量少、能避开就避开”用 avoid。偏好不能同时写成强制组或配额。term 是一个画面可验证的短词，
+如 樱花、白天樱花、夜樱、小鹿、电车、咖啡或抹茶。count 是期望数量，默认 1。无偏好返回 []。
+例如“樱花必须有，最好两张”用硬配额至少一张樱花，另加 should 樱花 count=2。
+旅行目的地和人物身份不可直接推断。用户明确纳入的补录日期写到 extra_dates，按今天换算相对日期。
 分组的 count 合计必须严格等于总数。无数量的“都带点”是最低覆盖，余量用 category=不限。
 用户给出的比喻和情绪写入视觉偏好 theme，不可凭比喻限定拍摄日期、地点或人物身份。
 style 组必须使用有相关性权重的策略。aesthetic_only 仅限明确只按审美分排序的请求。
@@ -535,6 +625,20 @@ def model_plan(query, previous, size, today):
     schema = response_schema(agent=True)
     schema["properties"].update(
         {
+            "preferences": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "term": {"type": "string"},
+                        "priority": {"type": "string", "enum": ["should", "nice_to_have", "avoid"]},
+                        "count": {"type": "integer"},
+                    },
+                    "required": ["term", "priority", "count"],
+                },
+            },
+            "extra_dates": {"type": "array", "items": {"type": "string"}},
             "action": {"type": "string", "enum": ["post", "select", "layout", "caption", "assess"]},
             "tone": {"type": "string"},
             "layout": {"type": "string", "enum": ["auto", "flow", "grid"]},
@@ -585,11 +689,19 @@ def model_plan(query, previous, size, today):
     if selection.questions:
         raise Clarify("；".join(selection.questions))
     changes = reconcile(selection, query)
+    prefs = data.pop("preferences", [])
+    extra = data.pop("extra_dates", [])
+    if extra and re.search("补录|时间|日期|导入|传给|微信|传来|标错", query):
+        data["scope"]["extra_dates"] = extra
     try:
         job = Job(request=selection.convert(), **data)
+        job.request.preferences = [Preference.parse_obj(p) for p in prefs]
     except ValueError as exc:
         raise Clarify("模型给出的选片条件存在冲突，请明确总张数、必选题材和可选偏好。") from exc
     dates = calendar_scope(query, today)
+    _, interval = date_span(query, today, number)
+    if interval and re.search("拍|旅行|旅游|出游", query):
+        job.scope = Scope.parse_obj({**job.scope.dict(), **interval})
     if dates and (dates.get("extra_dates") or not (job.scope.start or job.scope.end)):
         job.scope = Scope.parse_obj({**job.scope.dict(), **dates})
     elif (

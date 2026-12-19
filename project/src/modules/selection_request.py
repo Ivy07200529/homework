@@ -1,5 +1,8 @@
 """Validated local selection tasks and three-state eligibility checks."""
+import re
 from typing import Literal
+
+from src.modules.preferences import Preference
 
 from pydantic.v1 import (
     BaseModel,
@@ -122,6 +125,7 @@ class Quota(Schema):
 
 class Request(Schema):
     count: Positive
+    preferences: list[Preference] = Field(default_factory=list)
     avoid_bursts: StrictBool = False
     search_only: StrictBool = False
     theme: StrictStr = ""
@@ -183,12 +187,19 @@ def category_match(row, category):
         return ("樱花" in description or "cherry_blossom" in subject or
                 any("cherry_blossom" in obj or "sakura" in obj for obj in objects))
     if category in ("食物", "饮品"):
-        beverage = bool(set(subject.split("_")) & {
+        beverage = bool({s.removesuffix("s") for s in re.split("[ _-]+",subject)} & {
             "coffee", "drink", "cocktail", "beverage", "juice", "latte", "tea", "milkshake", "beer", "wine"})
         if not beverage and "food" in scenes:
-            beverage = any(word in description[:30] for word in (
-                "一杯饮品", "一杯饮料", "一杯鸡尾酒", "一杯咖啡", "一杯果汁", "一杯奶茶", "一杯啤酒"))
-        return beverage if category == "饮品" else "food" in scenes and not beverage
+            beverage = bool(re.search(r"[一二两三四五\d]杯.{0,10}(饮品|饮料|鸡尾酒|咖啡|果汁|奶茶|啤酒)",description[:40]))
+        beverage = beverage or bool(re.search("饮品|饮料|鸡尾酒|奶茶|果汁|啤酒",subject))
+        if category=="饮品":
+            return beverage
+        if beverage or "food" not in scenes:
+            return False
+        # A restaurant setting can have a food scene tag even for group portraits.
+        if ("portrait" in scenes and subject) or re.search(r"(?:^|_)(?:friends?|people|group|persons?|patrons?|customers?|street|stall|interior|restaurant|bar|menu|receipt)(?:_|$)",subject):
+            return bool(re.search(r"(?:^|_)(?:meal|cake|dish|dessert|bread|steak|noodles?|pizza|sushi|burger|sandwich|dumplings?)(?:_|$)",subject))
+        return True
     return bool(scenes.intersection({"建筑":{"architecture"}, "动物":{"animal"},
                                      "街景":{"street"}, "风景":{"nature","landscape"}}[category]))
 

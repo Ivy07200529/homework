@@ -22,7 +22,7 @@ def greedy(edges, required, k, values, sims, gamma):
     return chosen, trace
 
 
-def optimize(edges, required, counts, bounds, values, sims, gamma):
+def optimize(edges, required, counts, bounds, values, sims, gamma, goals=()):
     """Use pair variables for mean within-set similarity; no duplicate assignments."""
     from scipy.optimize import Bounds, LinearConstraint, milp
     from scipy.sparse import coo_matrix
@@ -57,6 +57,20 @@ def optimize(edges, required, counts, bounds, values, sims, gamma):
             add([j for i in possible for j in by_photo.get(i, [])], 0, high)
 
     k = sum(counts)
+    # One continuous coverage variable per goal, bounded by selected hits and target.
+    # Integral photo assignments make its optimum integral. Avoidance costs each hit.
+    for ids, target, weight in goals:
+        indices = [j for i in ids for j in by_photo.get(i, [])]
+        if not indices:
+            continue
+        if weight < 0:
+            for idx in indices:
+                objective[idx] -= weight
+        else:
+            variable = len(objective)
+            objective.append(-weight * target)
+            add(indices, 0, np.inf, variable)
+            vv[-1] = -float(target)
     if gamma and k > 1:
         incident = {i: [] for i in by_photo}
         for i, j in combinations(by_photo, 2):

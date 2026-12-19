@@ -5,7 +5,6 @@ import json
 import re
 import shutil
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -17,6 +16,7 @@ from langgraph.graph import END, START, StateGraph
 from PIL import Image, ImageDraw, ImageOps
 
 from src import ROOT
+from src.agent import album as library
 from src.agent.edits import details as task_details
 from src.agent.language import (
     AMBIGUOUS,
@@ -29,8 +29,7 @@ from src.agent.language import (
     validate_job,
 )
 from src.agent.planner import NUMBER, Clarify, Job, model_plan, number, quick_plan
-from src.agent.writing import caption_limit, generate
-from src.assess import EXTENSIONS
+from src.agent.writing import allowed, caption_limit, generate
 from src.compose import compose
 from src.modules.assessment import assess_photos, write_json
 from src.modules.layout import captioned_image
@@ -44,6 +43,7 @@ SHANGHAI = timezone(timedelta(hours=8))
 
 
 class State(TypedDict, total=False):
+    indexed: dict
     progress: Callable[[str], None]
     query: str
     album: Path
@@ -120,6 +120,38 @@ def resume_job(query, failed, previous):
     return Job.parse_obj(job.dict())
 
 
+def separate_album_rules(job, query, planning):
+    """Do not send cross-photo operations to a single-photo verifier."""
+    unrestricted = bool(re.search(r"(?:不|不要|不用)按(?:拍摄)?(?:日期|时间)筛", query))
+    req = job.request
+    if unrestricted:
+        job.scope.start = job.scope.end = None
+    for f in [req.hard_constraints] + [x.filters for x in req.groups + req.quotas]:
+        if not f.text_requirement:
+            continue
+        keep = []
+        for clause in re.split("[,，；;。]", f.text_requirement):
+            clause = clause.strip()
+            if unrestricted and re.fullmatch(r"(?:不|不要|不用)按(?:拍摄)?(?:日期|时间)筛选?", clause):
+                continue
+            if req.avoid_bursts and re.fullmatch(
+                r"(?:同一组|同一|每组)?连拍(?:照片|图)?(?:同一组|每组|中)?(?:只|仅)(?:保留|留|选)[一1]张",
+                clause,
+            ):
+                continue
+            if clause:
+                keep.append(clause)
+        f.text_requirement = "；".join(keep) or None
+    for q in req.quotas:
+        if (
+            q.filters.category == "饮品"
+            and q.filters.include.get("scene_types") == ["food"]
+            and not re.search("美食场景|餐饮场景|food|场景类型", query, re.I)
+        ):
+            q.filters.include.pop("scene_types")
+            planning.setdefault("changes", []).append("饮品按主体判断，允许咖啡馆或户外场景。")
+
+
 def plan(s):
     previous = s["previous"]
     failed = s.get("failed") or {}
@@ -191,6 +223,8 @@ def plan(s):
             }
     if DEDUP.search(query):
         job.request.avoid_bursts = True
+    if planning["planner"] in ("model", "cache"):
+        separate_album_rules(job, query, planning)
     if NO_CAPTION.search(query) and job.action == "post":
         job.action = "select"
     if re.search(
@@ -229,9 +263,32 @@ def plan(s):
             old.layout, old.order, old.fit = job.layout, job.order, job.fit
             old.swap = job.swap
         job = old
+    if (
+        planning["planner"] in ("model", "cache")
+        and job.action in ("caption", "post")
+        and re.search("文案|配文", query)
+    ):
+        constraints = re.split("文案|配文", query, maxsplit=1)[1][:240]
+        job.tone = constraints + "。" + job.tone
+    if (
+        previous.get("ordered")
+        and re.fullmatch(
+            r"(?:锁定|保留)第[0-9一二两三四五六七八九十]+张|解除锁定|取消锁定|全部解锁", query.strip()
+        )
+        and not job.replace
+    ):
+        hard = job.request.hard_constraints
+        hard.required_ids = list(
+            dict.fromkeys(
+                hard.required_ids + [previous["ordered"][p - 1]["image_id"] for p in job.keep]
+            )
+        )
+        planning["lock_only"] = True
     if s.get("progress") and job.action in ("select", "post") and job.request.groups:
         details = "、".join(f"{g.theme} {g.count} 张" for g in job.request.groups)
         s["progress"](f"共选 {job.request.count} 张：{details}")
+    if job.request.preferences:
+        planning.setdefault("changes", []).append("偏好按已有视觉证据计分，缺少记录不会当作已满足。")
     write_json(s["out"] / "plan.json", json.loads(job.json()))
     return {
         "job": job,
@@ -245,16 +302,23 @@ def scan(s):
     job = s["job"]
     hard = job.request.hard_constraints
     paths, skipped, file_dates, imports = [], [], {}, []
-    for path in sorted(s["album"].rglob("*")):
-        if path.suffix.lower() not in EXTENSIONS or not path.is_file():
-            continue
+    manifest = library.read(s["album"])
+    indexed = {}
+    for path in library.files(s["album"]):
         try:
-            with Image.open(path) as im:
-                w, h = im.size
-                if im.getexif().get(274) in (5, 6, 7, 8):
-                    w, h = h, w
+            cached = library.lookup(manifest, path)
+            if cached:
+                w, h = cached["width"], cached["height"]
+                facts = cached["metadata"]
+                indexed[str(path)] = cached
+            else:
+                with Image.open(path) as im:
+                    w, h = im.size
+                    if im.getexif().get(274) in (5, 6, 7, 8):
+                        w, h = h, w
+                    facts = metadata(im)
+            if facts is not None:
                 orientation = "horizontal" if w > h else "vertical" if h > w else "square"
-                facts = metadata(im)
                 file_day = None
                 if job.scope.extra_dates and not facts["captured_at"]:
                     stat = path.stat()
@@ -331,7 +395,7 @@ def scan(s):
             f"按拍摄时间、设备和尺寸预筛后只有 {len(paths)} 张，需要 {job.request.count} 张。"
             "请检查目录或放宽条件。缺失的元数据无法确认匹配。"
         )
-    return {"paths": paths, "notes": notes, "file_dates": file_dates}
+    return {"paths": paths, "notes": notes, "file_dates": file_dates, "indexed": indexed}
 
 
 def needs_visual(filters):
@@ -347,20 +411,25 @@ def needs_visual(filters):
 
 
 def analyze_paths(s, paths, online):
+    indexed = s.get("indexed", {})
+    if indexed:
+        hits = {
+            p: indexed[str(p)]
+            for p in paths
+            if str(p) in indexed and (not online or indexed[str(p)]["status"] == "ok")
+        }
+        if hits:
+            todo = [p for p in paths if p not in hits]
+            fresh = iter(analyze_paths(dict(s, indexed={}), todo, online) if todo else [])
+            return [hits[p] if p in hits else next(fresh) for p in paths]
     if not online:
         return assess_photos(paths, cached_vision=True)
 
-    # Bound simultaneous JPEG decoding and API calls on the 16 GB CPU machine.
-    # The AP model already serializes its own forward calls.
-    def one(path):
-        return assess_photos([path], vision=True)[0]
+    from src.modules.vision_batch import analyze_batch
 
-    rows = []
-    with ThreadPoolExecutor(max_workers=2) as workers:
-        for i, row in enumerate(workers.map(one, paths), 1):
-            rows.append(row)
-            if s.get("progress") and (i % 5 == 0 or i == len(paths)):
-                s["progress"](f"照片分析 {i}/{len(paths)}")
+    rows, report = analyze_batch(paths, progress=s.get("progress"))
+    if s.get("out"):
+        write_json(s["out"] / f"vision_{int(perf_counter() * 1000000)}.json", report)
     return rows
 
 
@@ -438,6 +507,7 @@ def assess(s):
         and task.selection_strategy == "aesthetic_only"
         and not (
             task.quotas
+            or task.preferences
             or task.groups
             or task.avoid_bursts
             or task.search_only
@@ -466,6 +536,7 @@ def assess(s):
             and task.selection_strategy == "aesthetic_only"
             and not (
                 task.quotas
+                or task.preferences
                 or task.avoid_bursts
                 or job.append
                 or job.replace
@@ -488,7 +559,7 @@ def assess(s):
             row["included_by_file_date"] = s["file_dates"][row["image_path"]]
     write_json(s["out"] / "assessments.json", rows)
     errors = [r for r in rows if r["status"] in ("error", "partial")]
-    if s["offline"] and (full or categories):
+    if (s["offline"] and (full or categories)) or task.preferences:
         unknown = sum(r["status"] == "score_only" for r in rows)
         if unknown:
             s["notes"].append(f"{unknown} 张没有视觉缓存，无法用它们确认画面要求。")
@@ -552,6 +623,11 @@ def select(s):
     write_json(s["out"] / "selection.json", result)
     if result.get("near_duplicate_pairs"):
         s["notes"].append(f"检测到 {len(result['near_duplicate_pairs'])} 对近似画面，每对最多选一张。")
+    for p in result.get("preferences", []):
+        if not p["met"]:
+            s["notes"].append(
+                f"偏好「{p['term']}」未完全满足，入选 {p['hits']} 张。{p['explanation']}，保留其他要求。"
+            )
     if not result["constraints_satisfied"]:
         raise ValueError(
             "；".join(result["unmet_constraints"])
@@ -608,6 +684,18 @@ def reuse(s):
     if job.swap:
         i, j = (p - 1 for p in job.swap)
         ordered[i], ordered[j] = ordered[j], ordered[i]
+    if s.get("planning", {}).get("lock_only"):
+        write_json(
+            s["out"] / "selection.json",
+            {
+                "selected_ids": [r["image_id"] for r in ordered],
+                "selected_photos": ordered,
+                "source": s["previous"]["out"],
+            },
+        )
+        if job.action == "select":
+            contact_sheet(ordered, s["out"] / "candidates.jpg")
+        return {"ordered": ordered, "message": "已更新锁定状态，保留原顺序。"}
     if (
         job.action == "layout"
         and s["previous"]["job"]["action"] == "select"
@@ -634,6 +722,8 @@ def reuse(s):
 
 
 def arrange(s):
+    if s["planning"].get("lock_only"):
+        return {"ordered": s["ordered"]}
     job = s["job"]
     rows = s["ordered"]
     if not s["offline"]:
@@ -676,6 +766,7 @@ def write(s):
     unchanged = (
         job.action == "post"
         and previous.get("source") == "writer"
+        and allowed(previous["caption"], job.tone)
         and len(previous["caption"]) <= caption_limit(job.tone)
         and s["previous"]["job"]["tone"] == job.tone
         and signature(s["previous"]["ordered"]) == signature(s["ordered"])
@@ -683,7 +774,7 @@ def write(s):
     if unchanged:
         draft = {**previous, "reused": True, "usage": None}
         s["notes"].append("照片、顺序和文风不变，复用上一轮配文。输入「重写文案」可换一版。")
-    elif job.action == "layout" and previous:
+    elif (job.action == "layout" or s["planning"].get("lock_only")) and previous:
         draft = previous
     else:
         old = previous.get("caption", "") if job.action == "caption" else ""
@@ -698,10 +789,13 @@ def write(s):
 
 
 def render(s):
+    from src.modules.preferences import matches
+
     job, rows = s["job"], s["ordered"]
     layout = job.layout if job.layout != "auto" else ("grid" if len(rows) == 9 else "flow")
     payload = {
         "selected_images": [r["image_id"] for r in rows],
+        "preserve_frame": [r["image_id"] for r in rows if matches(r, "合照")],
         "aesthetic_results": rows,
         "draft": {key: s["caption"][key] for key in ("caption", "evidence")},
     }
@@ -753,6 +847,7 @@ def instrument(fn):
         if fn is assess and "rows" in result:
             step.update(
                 candidates=len(result["rows"]),
+                index_hits=sum(r.get("cache_hit", {}).get("index", False) for r in result["rows"]),
                 score_hits=sum(r.get("cache_hit", {}).get("score", False) for r in result["rows"]),
                 vision_hits=sum(r.get("cache_hit", {}).get("vision", False) for r in result["rows"]),
             )
@@ -767,7 +862,7 @@ def route(s):
     step = s["trace"][-1]["node"]
     action = s["job"].action
     if step == "plan":
-        return "reuse" if action in ("caption", "layout") else "scan"
+        return "reuse" if action in ("caption", "layout") or s["planning"].get("lock_only") else "scan"
     if step == "assess" and action == "assess":
         return END
     if step in ("select", "reuse") and action == "select":
@@ -830,6 +925,10 @@ def run_agent(
                 if previous["album"] != str(album):
                     previous = {}
             out = folder / datetime.now(SHANGHAI).strftime("%Y%m%d_%H%M%S_%f")
+            if out.exists():
+                from uuid import uuid4
+
+                out = folder / (out.name + "_" + uuid4().hex[:8])
             out.mkdir()
             if re.fullmatch(
                 r"(?:撤销|撤回|回退|回到)(?:刚才的修改|上一步|上一次|上一版|上一轮)?[。！!]?",
@@ -914,6 +1013,9 @@ def run_agent(
                 "out": str(out),
                 "reasons": reasons,
                 "groups": groups,
+                "preferences": state.get("selection", {}).get(
+                    "preferences", previous.get("preferences", [])
+                ),
                 "message": state.get("message", ""),
                 "trace": state["trace"],
                 "notes": (

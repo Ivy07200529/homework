@@ -53,6 +53,113 @@ class AgentTests(unittest.TestCase):
     def turn(self, text, **kwargs):
         return workflow.run_agent(text, photos=self.photos, offline=True, **kwargs)
 
+    def test_incremental_album(self):
+        from src.agent import album
+
+        self.enterContext(patch.object(album, "DIRECTORY", self.base / "index"))
+
+        def build():
+            return album.build(self.photos, clip=False, progress=None)
+
+        self.assertEqual(build()["indexed"], 4)
+        self.assertEqual(build()["reused"], 4)
+        self.assertEqual(self.turn("选2张评分最高的")["trace"][2]["index_hits"], 4)
+        self.score.side_effect = [8.0]
+        (self.photos / "0.jpg").unlink()
+        Image.new("RGB", (120, 100), "blue").save(self.photos / "1.jpg")
+        stats = build()
+        self.assertEqual((stats["indexed"], stats["reused"], self.score.call_count), (3, 2, 5))
+        self.api.assert_not_called()
+
+    def test_new_vision_cache_enriches_index(self):
+        from src.agent import album
+
+        self.enterContext(patch.object(album, "DIRECTORY", self.base / "index"))
+        self.enterContext(patch.object(album, "CACHE", assessment.CACHE))
+        album.build(self.photos, clip=False, progress=None)
+        path = self.photos / "0.jpg"
+        uid = album.lookup(album.read(self.photos), path)["image_id"]
+        version = assessment.vision_version(VisionConfig.read())
+        assessment.write_json(
+            assessment.CACHE / "vision" / version / (uid + ".json"),
+            {"attributes": {}, "description": "咖啡"},
+        )
+        items = album.read(self.photos)
+        self.assertEqual(len(items), 4)
+        self.assertEqual(album.lookup(items, path)["description"], "咖啡")
+        self.api.assert_not_called()
+
+    def test_album_rules_do_not_become_visual_filters(self):
+        job = quick_plan("选3张评分最高的，连拍只留一张", {}, date.today())
+        hard = job.request.hard_constraints
+        hard.text_requirement = "连拍照片同一组只保留一张；不按日期筛选；人物是主体"
+        workflow.separate_album_rules(job, "不要按日期筛，连拍只留一张", {})
+        self.assertEqual(hard.text_requirement, "人物是主体")
+        self.assertTrue(job.request.avoid_bursts)
+
+    def test_real_subjects(self):
+        from src.modules.preferences import matches
+
+        self.assertFalse(
+            matches(
+                {"attributes": {"subject": "four_friends", "scene_types": ["portrait", "food"]}}, "食物"
+            )
+        )
+        self.assertTrue(matches({"attributes": {"subject": "cake", "scene_types": ["food"]}}, "食物"))
+
+        self.assertTrue(matches({"description": "三人站在树下合影"}, "合照"))
+        self.assertFalse(matches({"description": "聊天截图里三人合影"}, "合照"))
+        self.assertFalse(matches({"description": "挂件上有猫形图案"}, "猫"))
+        self.assertTrue(matches({"description": "一只虎斑猫"}, "猫"))
+        self.assertTrue(
+            matches({"attributes": {"subject": "two cocktails", "scene_types": ["indoor"]}}, "饮品")
+        )
+        self.assertFalse(
+            matches(
+                {"attributes": {"visual_elements": ["reflection"]}, "description": "玻璃反光"}, "倒影"
+            )
+        )
+
+    def test_reward_stops_at_target(self):
+        edges = [(i, 0) for i in range(4)]
+        values = dict(zip(edges, [0.4, 0.3, 0.6, 0.7]))
+        chosen, _ = selection_solver.optimize(
+            edges, set(), [2], [], values, {}, 0, [({0, 1}, 1, 0.6), ({3}, 1, -0.6)]
+        )
+        self.assertEqual(set(chosen), {(0, 0), (2, 0)})
+
+    def test_preference_evidence(self):
+        from src.modules.preferences import audit, goals
+
+        task = quick_plan(
+            "选3张评分最高的，至少1张樱花，排除人物，最好2张咖啡，可选小鹿，最好不要猫",
+            {},
+            date.today(),
+        ).request
+        self.assertEqual(len(task.quotas), 2)
+        rows = [{"description": s} for s in ["咖啡", "咖啡和猫", "没有小鹿", ""]]
+        rewards = goals(task, rows, range(4))
+        self.assertEqual(rewards, [({0, 1}, 2, 0.6), (set(), 1, 0.24), ({1}, 1, -0.6)])
+        self.assertEqual([p["met"] for p in audit(task, rewards, {0, 1, 2})], [True, False, False])
+        self.assertEqual(self.turn("选2张评分最高的，可选小鹿")["preferences"][0]["hits"], 0)
+        self.assertEqual(self.turn("至少1张樱花")["status"], "blocked")
+
+    def test_caption_and_lock(self):
+        from src.agent.writing import allowed
+
+        tone = "别直接写日本或者京都，不要emoji"
+        self.assertFalse(allowed("京都", tone))
+        self.assertFalse(allowed("花🌸", tone))
+        self.assertTrue(allowed("看花去", tone))
+        self.turn("选2张评分最高的")
+        old = self.turn("第一张和第二张交换位置")["ordered"]
+        self.assertEqual(len(old), 2)
+        for text in ("锁定第一张", "解除锁定"):
+            result = self.turn(text)
+            self.assertEqual(result["ordered"], old)
+            self.assertEqual(result["trace"][1]["node"], "reuse")
+        self.api.assert_not_called()
+
     def test_scope_and_cache(self):
         result = self.turn("从昨天尼康拍的照片里选一张", preview=True)
         self.assertEqual(result["status"], "preview")
