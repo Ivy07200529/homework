@@ -11,9 +11,22 @@ from src.assess import EXTENSIONS
 from src.modules.assessment import assess_photos, write_json
 from src.modules.local_selection import LocalSelection
 
+EXAMPLE_REQUESTS = ROOT / "docs" / "examples"
+
 
 def load(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def request_path(path: Path | None) -> Path:
+    if path is None:
+        return EXAMPLE_REQUESTS / "nature.json"
+    old_directory = ROOT / "examples"
+    if not path.exists() and path.resolve().parent == old_directory:
+        moved = EXAMPLE_REQUESTS / path.name
+        if moved.suffix == ".json" and moved.is_file():
+            return moved
+    return path
 
 
 def get_rows(args):
@@ -103,7 +116,8 @@ def main():
     targets = {"results.json","summary.csv","details.csv","comparison.jpg","text_reviews.json"}
     if natural:
         targets.update({"request.json","parse.json"})
-    if any(p and p.resolve() in {out/name for name in targets} for p in (args.request,args.assessments)):
+    request_file = request_path(args.request) if not natural else None
+    if any(p and p.resolve() in {out/name for name in targets} for p in (request_file,args.assessments)):
         parser.error("输出文件不能覆盖输入")
     try:
         if natural:
@@ -118,7 +132,7 @@ def main():
             if args.parse_only:
                 return 0
         else:
-            request = load(args.request or ROOT/"examples/nature.json")
+            request = load(request_file)
         task = LocalSelection(get_rows(args), request, reasoning_mode=args.mode)
         methods = ["adaptive"] if args.only else ["random","top_k","fixed_g","adaptive"]
         results = {}

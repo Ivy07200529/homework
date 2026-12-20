@@ -52,7 +52,7 @@ python -m src.agent.album --photos photos/demo --vision --workers 12
 | 命令 | 作用 |
 |---|---|
 | `python -m src.assess photos/demo --output outputs/demo_assessed.json` | 本地评分，写入逐图记录 |
-| `python -m src.select --photos photos/demo --request examples/nature.json --mode local --only` | 用结构化要求运行本地选片。依赖画面标签的任务可用 `--assessments` 提供已有视觉分析 |
+| `python -m src.select --photos photos/demo --request docs/examples/nature.json --mode local --only` | 用结构化要求运行本地选片。依赖画面标签的任务可用 `--assessments` 提供已有视觉分析 |
 | `python -m src.moment <选片或文本输入> --encoder words` | 为九张图的描述做本地排序和短句，`--write` 启用在线写作 |
 | `python -m src.compose <compose.json> --layout grid --out outputs/demo_post` | 使用已有布局输入导出九宫格，其他张数用 `--layout flow` |
 

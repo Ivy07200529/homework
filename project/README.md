@@ -34,7 +34,7 @@ python -m src.agent --photos photos/demo --offline --session demo
 | [组会演示与南京实测](docs/AGENT_DEMO.md) | 186 个文件的真实测试结果、性能、对照与现场操作 |
 | [100 张旅行照片推演](docs/cases/TRAVEL_SIMULATION.md) | 从相册准备、澄清、选片到修改配文的完整示例 |
 | [历史方案与阶段记录](docs/archive/README.md) | 原始提案、开发方案、V2.x 实验及 Agent 早期验证 |
-| [结构化输入示例](examples/) | 可交给独立选片命令的 JSON |
+| [结构化输入示例](docs/examples/) | 可交给独立选片命令的 JSON |
 
 ## 目录
 
@@ -43,7 +43,7 @@ python -m src.agent --photos photos/demo --offline --session demo
 | `src/agent/` | 规划、对话、索引与工作流 |
 | `src/web/` | 本机 HTTP 服务与网页 |
 | `src/models/`、`src/modules/` | 评分、视觉理解、选片与导出 |
-| `docs/`、`examples/`、`tests/` | 文档、结构化输入与回归测试 |
+| `docs/`、`tests/` | 文档与结构化输入示例、回归测试 |
 | `photos/`、`models/`、`.local/`、`outputs/` | 本机照片、权重、缓存和作品，由 Git 忽略 |
 
 从 `project/` 运行 `python -m unittest discover -s tests`。网页绑定本机回环地址。在线模式可能将缩略图与文字发送给配置的服务商并产生费用，细节见 [API 配置](docs/SETUP.md#可选在线模型)。

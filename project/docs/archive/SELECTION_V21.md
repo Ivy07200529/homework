@@ -6,8 +6,8 @@
 
 ```powershell
 python -m src.select --assessments outputs/groups_japanese_20/album.json --request outputs/groups_japanese_20/request.json --out outputs/jp_local
-python -m src.select --assessments outputs/groups_japanese_20/album.json --request examples/japanese_text_top5.json --mode text --out outputs/jp_text5
-python -m src.select --assessments outputs/groups_japanese_20/album.json --request examples/japanese_text.json --mode text --out outputs/jp_text_all
+python -m src.select --assessments outputs/groups_japanese_20/album.json --request docs/examples/japanese_text_top5.json --mode text --out outputs/jp_text5
+python -m src.select --assessments outputs/groups_japanese_20/album.json --request docs/examples/japanese_text.json --mode text --out outputs/jp_text_all
 ```
 
 前五名单固定于本次实验，换相册需更新。全量与前五共享缓存，首次分别最多 5 和 19 条有视觉资料的照片；08.jpg 缺失视觉分析，保留未知。只看第三条即可直接开展全量复核。可加 --only 只运行自适应方法。不要重跑第一部分。比较前先固定人工风格标注；公共候选集对照用于观察过滤效果，全量对照同时改变了候选范围。
