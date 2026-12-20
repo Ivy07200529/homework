@@ -1,6 +1,6 @@
 # PhotoCurator 组会演示指南
 
-[返回项目首页](../README.md) · [安装与运行](SETUP.md) · [100 张旅行推演](cases/TRAVEL_SIMULATION.md) · [早期试验](archive/AGENT_TRIALS.md)
+[返回项目首页](../../README.md) · [安装与部署](../SETUP.md) · [完整旅行推演](../CASE_STUDY.md) · [早期试验](AGENT_TRIALS.md)
 
 **展示问题**　旅行回来有 186 个文件。如果只选审美分最高的九张，会不会错过唯一想发的合影？
 
@@ -36,14 +36,14 @@ flowchart TD
 
 | 模块 | 技术与职责 | 代码入口 |
 |---|---|---|
-| 网页 | 原生 HTML、CSS、JS，Python 本机 HTTP 服务。后台任务排队，前端轮询进度 | [服务端](../src/web/__main__.py) · [交互](../src/web/static/app.js) |
-| 相册 | 文件状态判断增量变化，SHA-256 标识内容，读取 EXIF，复用模型缓存 | [索引](../src/agent/album.py) · [分析](../src/modules/assessment.py) |
-| 评分与检索 | AP V2.5 在 CPU 上打分，Chinese-CLIP 计算主题相关性与画面相似度 | [AP](../src/models/aesthetic_model.py) · [CLIP](../src/modules/selection.py) |
-| 视觉理解 | Responses API 返回结构化属性、描述和简评。缩略图最长边 1280 像素，默认 12 路网络并发，逐张解码 | [批处理](../src/modules/vision_batch.py) · [模型适配](../src/models/vlm_model.py) |
-| 对话 | LangGraph 管理多轮操作，Pydantic 校验计划，规则优先，复杂需求可在线解析 | [规划](../src/agent/planner.py) · [工作流](../src/agent/workflow.py) |
-| 筛选 | 文字复核每批最多 20 项、最多 4 路。结合拍摄时间、向量和缩略图判断近似连拍 | [复核](../src/modules/text_review.py) · [去重](../src/modules/bursts.py) |
-| 组合优化 | 简单任务用贪心，涉及分组、配额、偏好或冲突时用 SciPy MILP | [偏好](../src/modules/preferences.py) · [求解](../src/modules/selection_solver.py) |
-| 发布准备 | 依据入选描述生成配文，校验长度与明确禁词。Pillow 排版，合影保留全幅并补边 | [配文](../src/agent/writing.py) · [排版](../src/modules/layout.py) |
+| 网页 | 原生 HTML、CSS、JS，Python 本机 HTTP 服务。后台任务排队，前端轮询进度 | [服务端](../../src/web/__main__.py) · [交互](../../src/web/static/app.js) |
+| 相册 | 文件状态判断增量变化，SHA-256 标识内容，读取 EXIF，复用模型缓存 | [索引](../../src/agent/album.py) · [分析](../../src/modules/assessment.py) |
+| 评分与检索 | AP V2.5 在 CPU 上打分，Chinese-CLIP 计算主题相关性与画面相似度 | [AP](../../src/models/aesthetic_model.py) · [CLIP](../../src/modules/selection.py) |
+| 视觉理解 | Responses API 返回结构化属性、描述和简评。缩略图最长边 1280 像素，默认 12 路网络并发，逐张解码 | [批处理](../../src/modules/vision_batch.py) · [模型适配](../../src/models/vlm_model.py) |
+| 对话 | LangGraph 管理多轮操作，Pydantic 校验计划，规则优先，复杂需求可在线解析 | [规划](../../src/agent/planner.py) · [工作流](../../src/agent/workflow.py) |
+| 筛选 | 文字复核每批最多 20 项、最多 4 路。结合拍摄时间、向量和缩略图判断近似连拍 | [复核](../../src/modules/text_review.py) · [去重](../../src/modules/bursts.py) |
+| 组合优化 | 简单任务用贪心，涉及分组、配额、偏好或冲突时用 SciPy MILP | [偏好](../../src/modules/preferences.py) · [求解](../../src/modules/selection_solver.py) |
+| 发布准备 | 依据入选描述生成配文，校验长度与明确禁词。Pillow 排版，合影保留全幅并补边 | [配文](../../src/agent/writing.py) · [排版](../../src/modules/layout.py) |
 
 硬条件决定哪些组合可行。偏好在可行组合之间调整得分，目标数量达到后停止正向加分。每命中一张“最好”加 0.60，“可选”加 0.24，“尽量避开”每个已知匹配扣 0.60。这些权重作用于选片目标，AP 原始分不变。题材允许重叠，缺少视觉证据时不能保证排除某种内容。
 
@@ -75,7 +75,7 @@ python -m src.agent --photos photos/demo --session trip_demo --new
 
 ## 南京旅行全量实测
 
-本节为当时的真机测量。后续加入的对话上下文、硬条件细节补查和朋友圈预览请参见 [现行工作流](WORKFLOW.md)。
+本节为当时的真机测量。后续加入的对话上下文、硬条件细节补查和朋友圈预览请参见 [现行工作流](../WORKFLOW.md)。
 
 **首次输入**
 
