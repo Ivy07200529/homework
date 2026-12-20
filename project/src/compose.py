@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from src import ROOT
-from src.modules.caption import plan_caption, short_caption, validate_caption
+from src.modules.caption import MAX_CHARS, plan_caption, short_caption, validate_caption
 from src.modules.layout import render_post
 
 
@@ -36,7 +36,7 @@ def compose(payload, output_dir, *, base_dir=".", font_path=None, layout="grid",
         raise ValueError("入选照片缺少文字。请提供 text_by_id 或使用 --caption 手写短句")
     else:
         draft = short_caption(plan)
-    validate_caption(draft, plan)
+    validate_caption(draft, plan, max_chars=payload.get("caption_limit", MAX_CHARS))
     paths = [Path(base_dir) / photos[i]["image_path"] for i in plan["display_order"]]
     boxes = render_post(paths, draft["caption"], output_dir, font_path=font_path,
                         layout=layout, fit=fit,

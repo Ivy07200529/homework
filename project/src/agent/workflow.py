@@ -32,6 +32,7 @@ from src.agent.language import (
 from src.agent.planner import NUMBER, Clarify, Job, model_plan, number, quick_plan
 from src.agent.writing import allowed, caption_limit, generate
 from src.compose import compose
+from src.modules.album import bind_references
 from src.modules.assessment import assess_photos, write_json
 from src.modules.layout import captioned_image
 from src.modules.metadata import metadata
@@ -65,6 +66,7 @@ class State(TypedDict, total=False):
     rows: list
     selection: dict
     ordered: list
+    story: dict | None
     caption: dict
     notes: list
     file_dates: dict
@@ -779,7 +781,7 @@ def reuse(s):
 
 def arrange(s):
     if s["planning"].get("lock_only"):
-        return {"ordered": s["ordered"]}
+        return {"ordered": s["ordered"], "story": s["previous"].get("story")}
     job = s["job"]
     rows = s["ordered"]
     if not s["offline"]:
@@ -792,7 +794,8 @@ def arrange(s):
             if any(r["image_path"] in missing and r["image_id"] not in by_id for r in rows):
                 raise ValueError("入选文件已变化或无法读取，请重新选片。")
             rows = [{**r, **by_id[r["image_id"]]} if r["image_id"] in by_id else r for r in rows]
-    if job.action != "caption" and not job.replace and not job.append:
+    allow_sort = job.action != "caption" and not (job.replace or job.append or job.swap)
+    if allow_sort:
         if job.order == "time":
             if any(not r["metadata"]["captured_at"] for r in rows):
                 raise ValueError("有入选照片缺少 EXIF 拍摄时间，请换用其他排序。")
@@ -802,19 +805,37 @@ def arrange(s):
             )
         elif job.order == "score":
             rows = sorted(rows, key=lambda r: -r["aesthetic_score"])
-        elif job.order == "auto" and len(rows) == 9 and all(r["description"] for r in rows):
-            by_id = {r["image_id"]: r for r in rows}
-            layout = make_moment(
-                {"selected_images": list(by_id), "aesthetic_results": rows}, encoder=None
+    story = None
+    if len(rows) == 9 and all(r.get("description") for r in rows):
+        by_id = {r["image_id"]: r for r in rows}
+        if job.action == "caption" and rows == s["previous"]["ordered"]:
+            story = s["previous"].get("story")
+        if not story:
+            story = make_moment(
+                {"selected_images": list(by_id), "aesthetic_results": rows},
+                encoder=None, keep_order=not (allow_sort and job.order == "auto"),
             )
-            rows = [by_id[uid] for uid in layout["order"]]
-            write_json(s["out"] / "order.json", {"order": layout["order"], "groups": layout["groups"]})
-    return {"ordered": rows}
+        rows = [by_id[uid] for uid in story["order"]]
+        write_json(s["out"] / "order.json", {k: story[k] for k in ("order", "groups", "focus")})
+    return {"ordered": rows, "story": story}
 
 
 def write(s):
     previous = s["previous"].get("caption") or {}
     job = s["job"]
+    limit = caption_limit(job.tone)
+    ids = [r["image_id"] for r in s["ordered"]]
+    reusable = None
+    if previous and set(previous["evidence"]) <= set(ids):
+        before = [r["image_id"] for r in s["previous"]["ordered"]]
+        try:
+            candidate = bind_references(ids, previous, previous_order=before)
+            if (limit is None or len(candidate["caption"]) <= limit) and allowed(
+                candidate["caption"], job.tone
+            ):
+                reusable = candidate
+        except ValueError:
+            s["notes"].append("原文案的图号无法对应当前照片，已重新配文。")
 
     def signature(rows):
         return [(r["image_id"], r.get("description")) for r in rows]
@@ -822,22 +843,21 @@ def write(s):
     unchanged = (
         job.action == "post"
         and previous.get("source") == "writer"
-        and allowed(previous["caption"], job.tone)
-        and len(previous["caption"]) <= caption_limit(job.tone)
+        and reusable is not None
         and s["previous"]["job"]["tone"] == job.tone
         and signature(s["previous"]["ordered"]) == signature(s["ordered"])
     )
     if unchanged:
-        draft = {**previous, "reused": True, "usage": None}
+        draft = {**reusable, "reused": True, "usage": None}
         s["notes"].append("照片、顺序和文风不变，复用上一轮配文。输入「重写文案」可换一版。")
-    elif (job.action == "layout" or s["planning"].get("lock_only")) and previous:
-        draft = previous
+    elif (job.action == "layout" or s["planning"].get("lock_only")) and reusable:
+        draft = {**reusable, "reused": True, "usage": None}
     else:
         old = previous.get("caption", "") if job.action == "caption" else ""
         if s.get("progress") and not s["offline"] and job.action == "post":
             names = "、".join(Path(row["image_path"]).name for row in s["ordered"])
             s["progress"](f"已选好 {names}。正在准备文案，可先查看 {s['out'] / 'selection.json'}")
-        draft = generate(s["ordered"], job.tone, s["offline"], old)
+        draft = generate(s["ordered"], job.tone, s["offline"], old, story=s.get("story"))
         if draft.get("note"):
             s["notes"].append(draft["note"])
     write_json(s["out"] / "caption.json", draft)
@@ -853,6 +873,7 @@ def render(s):
         "selected_images": [r["image_id"] for r in rows],
         "preserve_frame": [r["image_id"] for r in rows if matches(r, "合照")],
         "aesthetic_results": rows,
+        "caption_limit": caption_limit(job.tone),
         "draft": {key: s["caption"][key] for key in ("caption", "evidence")},
     }
     write_json(s["out"] / "compose.json", payload)
@@ -1102,6 +1123,7 @@ def run_agent(
                 "planning": state.get("planning"),
                 "job": json.loads(job.json()) if job else None,
                 "ordered": state.get("ordered", []),
+                "story": state.get("story"),
                 "caption": state.get("caption"),
                 "parent": previous.get("out"),
                 "activity": activity,
