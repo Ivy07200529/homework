@@ -168,7 +168,8 @@ def analyze_batch(paths, *, workers=None, progress=None):
     paths = list(paths)
     with ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(prepare, paths, workers, progress)
-        rows = assessment.assess_photos(paths, cached_vision=True)
+        # Read visual results after the writer finishes replacing cache files.
+        rows = assessment.assess_photos(paths)
         report = future.result()
     seen = set()
     for row in rows:

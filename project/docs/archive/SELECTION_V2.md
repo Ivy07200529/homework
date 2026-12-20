@@ -35,7 +35,7 @@ result = select_photos(assessments=rows, request=request, reasoning_mode="local"
 print(result["selected_ids"], result["unmet_constraints"])
 ```
 
-传入 request 即为 V2；旧 query/count 入口保留 V1。任务由调用方提供，V2.0 不解析自然语言。参见 [字段定义](src/modules/selection_request.py) 和 [示例目录](examples/)。
+传入 request 即为 V2；旧 query/count 入口保留 V1。任务由调用方提供，V2.0 不解析自然语言。参见 [现行字段定义](../../src/modules/selection_request.py) 和 [示例目录](../../examples/)。
 
 - count 是正整数；theme 是软主题，不能保证每张符合。negative_themes 以原始主题余弦减去最高负主题余弦。soft_preferences 为属性名到单个标签的映射；preferred_keywords 为描述关键词列表。两者都参与提示文本拼接，有现成证据时匹配项为 80% 归一化语义分 + 20% 已知属性和关键词命中率。无关键词和属性偏好时不额外混分。
 - hard_constraints 支持 required_ids、excluded_ids、allowed_ids（完整 ID 或唯一文件名）、orientation（horizontal/vertical/square）、min_width、min_height、people_count、min_people、max_people、has_visible_face。只能使用不同图片。指定同一栋楼需用确认过的 allowed_ids；参考图只能表达相似。

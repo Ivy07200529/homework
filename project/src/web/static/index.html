@@ -48,7 +48,6 @@
         <button id="undo" class="plain"><b data-icon="undo"></b>撤销</button
         ><button id="export" class="dark"><b data-icon="download"></b>导出成品</button>
       </div>
-      <div id="notice" role="status" hidden></div>
       <div id="work">
         <section class="gallery">
           <div class="line">
@@ -64,9 +63,21 @@
             ><button id="listBtn" class="icon" title="列表视图" aria-label="列表视图">
               <b data-icon="list"></b>
             </button>
+            <button
+              id="momentsBtn"
+              class="plain"
+              aria-pressed="false"
+              aria-controls="moments"
+              title="朋友圈预览"
+            >
+              朋友圈预览
+            </button>
           </div>
           <div id="photos" class="grid"></div>
-          <div class="hint"><b data-icon="move"></b>拖动照片交换位置，点击查看大图与选片理由</div>
+          <section id="moments" class="moments" aria-label="朋友圈预览" hidden></section>
+          <div id="galleryHint" class="hint">
+            <b data-icon="move"></b>拖动照片交换位置，点击查看大图与选片理由
+          </div>
         </section>
         <aside>
           <section class="assistant card">
@@ -78,7 +89,8 @@
                 <b data-icon="edit"></b>
               </button>
             </div>
-            <div id="dialogue"></div>
+            <div id="dialogue" aria-label="对话与运行记录"></div>
+            <div id="notice" role="status" hidden></div>
             <div class="entry">
               <textarea
                 id="query"

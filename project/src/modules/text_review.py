@@ -86,7 +86,7 @@ def ask(config, model, records, stats, *, images=None, prompt=PROMPT):
         raise RuntimeError(f"{kind} 响应不完整或编号不匹配，本批未缓存") from None
 
 
-def review(rows, task, *, cache_only=False):
+def review(rows, task, *, cache_only=False, progress=None):
     stats = dict(text_calls=0, vision_calls=0, input_tokens=0, output_tokens=0,
                  cache_hits=0, missing_evidence=0, text_seconds=0.)
     hard = task.hard_constraints
@@ -137,7 +137,6 @@ def review(rows, task, *, cache_only=False):
         local=dict(text_calls=0,input_tokens=0,output_tokens=0,text_seconds=0.)
         chunk = queue[start:start+20]
         records = [dict(id=str(i), **record) for i, (_, _, record) in enumerate(chunk)]
-        print(f"GPT 文字判断 {start+1}–{start+len(chunk)}/{len(queue)}", flush=True)
         for attempt in range(2):
             try:
                 answers = ask(config, model, records, local)
@@ -150,12 +149,19 @@ def review(rows, task, *, cache_only=False):
             v = answers[str(i)]
             write_json(path, dict(id=path.stem, status=v.status, reason=v.reason))
             item.update(status=v.status, reason=v.reason, source="api")
-        return local
+        return local, len(chunk)
     if queue:
         started=time.perf_counter()
+        if progress:
+            progress(f"GPT 文字复核 · 0/{len(queue)} 项")
+        done=0
         with ThreadPoolExecutor(max_workers=4) as pool:
             for future in as_completed([pool.submit(check_batch,i) for i in range(0,len(queue),20)]):
-                for key,value in future.result().items():
+                batch_stats, count = future.result()
+                for key,value in batch_stats.items():
                     stats[key]=None if value is None or stats[key] is None else stats[key]+value
+                done+=count
+                if progress:
+                    progress(f"GPT 文字复核 · {done}/{len(queue)} 项")
         stats["review_wall_seconds"]=round(time.perf_counter()-started,3)
     return decisions, stats

@@ -17,6 +17,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from src import ROOT
 from src.agent import album as library
+from src.agent.conversation import assistant_reply, planning_history, recent_turns
 from src.agent.edits import details as task_details
 from src.agent.language import (
     AMBIGUOUS,
@@ -43,6 +44,10 @@ SHANGHAI = timezone(timedelta(hours=8))
 
 
 class State(TypedDict, total=False):
+    context_view: dict
+    on_context: Callable[[dict], None]
+    history: list
+    question: str
     indexed: dict
     progress: Callable[[str], None]
     query: str
@@ -179,6 +184,17 @@ def plan(s):
     check_scope(query)
     if failed.get("planning_failed") and re.fullmatch("重试|再试一次|重跑|重新执行", query):
         query = failed["query"]
+    follow_up = query
+    if re.fullmatch(
+        r"(?:好[的啊]?[，, ]*)?(?:就)?(?:按|用)(?:这个|该|刚才的|你说的)比例(?:吧)?", follow_up
+    ):
+        reply = s.get("question") or next(
+            (t["assistant"] for t in reversed(s.get("history", [])) if t["status"] != "info"), ""
+        )
+        ratios = set(re.findall(r"(?<!\d)(\d{1,3})\s*[:：比]\s*(\d{1,3})(?!\d)", reply))
+        if len(ratios) == 1:
+            left, right = next(iter(ratios))
+            query += f"\n用户确认采用助手刚才建议的 {left}:{right} 比例，沿用建议中的题材顺序和原任务。"
     if s.get("pending"):
         if re.fullmatch(rf"({NUMBER})张?", query):
             amount = query.removesuffix("张") + "张"
@@ -188,7 +204,13 @@ def plan(s):
             else:
                 query = re.sub(r"几张|一些", "", original) + amount
         else:
-            query = s["pending"] + "\n用户补充：" + query
+            query = (
+                s["pending"]
+                + "\n"
+                + (("助手追问：" + s["question"] + "\n") if s.get("question") else "")
+                + "用户补充："
+                + query
+            )
     job = resume_job(query, failed, previous)
     if (
         job
@@ -212,8 +234,27 @@ def plan(s):
             failed if failed and re.search("之前|刚才|上次|缺|改成|放宽|同一|这次", query) else previous
         )
         try:
+            history = planning_history(s.get("history", []))
+            evidence = library.planning_evidence(s["album"], follow_up)
+            if "context_view" in s:
+                s["context_view"].update(
+                    recent_turns=history,
+                    album_evidence=evidence,
+                    previous=context.get("job"),
+                    query=query,
+                    display_count=len(previous.get("ordered", [])),
+                    today=str(today),
+                )
+                if s.get("on_context"):
+                    s["on_context"](s["context_view"].copy())
+            s["progress"]("正在解析复杂需求 · 读取对话与相册证据")
             job, planning = model_plan(
-                query, context.get("job"), len(previous.get("ordered", [])), today
+                query,
+                context.get("job"),
+                len(previous.get("ordered", [])),
+                today,
+                history=history,
+                evidence=evidence,
             )
         except RuntimeError as exc:
             return {
@@ -613,7 +654,16 @@ def select(s):
             dict.fromkeys(hard.required_ids + [uid for uid in old if uid not in removed])
         )
     mode = "local" if s["offline"] else "vision"
-    result = select_photos(s["rows"], request=task.dict(), reasoning_mode=mode)
+    result = select_photos(
+        s["rows"], request=task.dict(), reasoning_mode=mode, progress=s.get("progress")
+    )
+    if result.get("subject_reviews"):
+        reviews = result["subject_reviews"]
+        s["notes"].append(
+            f"补查 {len(reviews)} 项画面证据，确认 {sum(r['status'] == 'pass' for r in reviews)} 项。补查范围有限。"
+        )
+    if result["api_usage"].get("subject_review_error"):
+        s["notes"].append("画面补查未完成，保留已经确认的证据。")
     if not result["constraints_satisfied"] and job.fill:
         from src.agent.recovery import fill_shortages
 
@@ -629,8 +679,14 @@ def select(s):
                 f"偏好「{p['term']}」未完全满足，入选 {p['hits']} 张。{p['explanation']}，保留其他要求。"
             )
     if not result["constraints_satisfied"]:
+        context_hint = (
+            "。本轮搜索范围有限，可提供原图、截图中的字样或指定图号复核"
+            if result.get("subject_reviews")
+            else ""
+        )
         raise ValueError(
             "；".join(result["unmet_constraints"])
+            + context_hint
             + f"。待确认 {len(result['pending_reviews'])} 项。已记住本次要求。"
             + (
                 "可说「缺的从本次范围随机补齐」。"
@@ -897,6 +953,7 @@ def run_agent(
     preview=False,
     fresh=False,
     progress=None,
+    on_context=None,
 ):
     """One conversational turn. Return a JSON-serializable report with the artifact directory."""
     if not re.fullmatch(r"[\w-]{1,64}", session) or not query.strip():
@@ -915,16 +972,31 @@ def run_agent(
                     failed = {}
             pending_path = folder / "pending.json"
             pending = ""
+            question_text = ""
             if not fresh and pending_path.is_file():
                 question = json.loads(pending_path.read_text(encoding="utf8"))
                 if question["album"] == str(album):
                     pending = question["query"]
+                    question_text = question.get("assistant", "")
             previous = {}
             if not fresh and current.exists():
                 previous = json.loads(current.read_text(encoding="utf8"))
                 if previous["album"] != str(album):
                     previous = {}
             out = folder / datetime.now(SHANGHAI).strftime("%Y%m%d_%H%M%S_%f")
+            history = [] if fresh else recent_turns(folder, album)
+            boundary = next((t["id"] for t in history if t["fresh"] and t["status"] != "preview"), "")
+            if previous and boundary > Path(previous["out"]).name:
+                previous = {}
+            activity = []
+            context_view = {}
+
+            def publish(message):
+                if message not in activity:
+                    activity.append(message)
+                if progress:
+                    progress(message)
+
             if out.exists():
                 from uuid import uuid4
 
@@ -965,6 +1037,7 @@ def run_agent(
                     "groups": {},
                     "reasons": {},
                     "planning": None,
+                    "fresh": fresh,
                     "parent": previous.get("out"),
                 }
                 write_json(out / "turn.json", info)
@@ -987,13 +1060,17 @@ def run_agent(
                     "failed": failed,
                     "album": album,
                     "pending": pending,
+                    "question": question_text,
+                    "history": history,
+                    "context_view": context_view,
+                    "on_context": on_context,
                     "offline": offline or local_only,
                     "preview": preview,
                     "out": out,
                     "trace": [],
                     "notes": [],
                     "status": "ok",
-                    "progress": progress,
+                    "progress": publish,
                 }
             )
             job = state.get("job")
@@ -1027,14 +1104,17 @@ def run_agent(
                 "ordered": state.get("ordered", []),
                 "caption": state.get("caption"),
                 "parent": previous.get("out"),
+                "activity": activity,
+                "fresh": fresh,
+                "context": context_view,
             }
+            report["reply"] = assistant_reply(report)
             write_json(out / "turn.json", report)
             if preview or report["status"] == "info":
                 return report
             if fresh:
                 pending_path.unlink(missing_ok=True)
                 failed_path.unlink(missing_ok=True)
-                current.unlink(missing_ok=True)
             if report["status"] == "blocked" and job:
                 pending_path.unlink(missing_ok=True)
                 write_json(
@@ -1055,7 +1135,12 @@ def run_agent(
                 )
             if report["status"] == "clarify":
                 write_json(
-                    pending_path, {"album": str(album), "query": (pending + "\n" + query).strip()}
+                    pending_path,
+                    {
+                        "album": str(album),
+                        "query": (pending + "\n" + query).strip(),
+                        "assistant": report["reply"],
+                    },
                 )
             if report["status"] == "ok":
                 pending_path.unlink(missing_ok=True)

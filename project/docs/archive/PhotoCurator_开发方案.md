@@ -127,7 +127,7 @@
 
 <box gap={3}>
   <row align=start gap={3}>
-    ![原回答中的配图 1](PhotoCurator_开发方案_图片/image_01.jpg)
+    *原回答中的配图 1（请见原始分享）*
     <box flex="1" gap={1}>
       **NIMA — Neural Image Assessment**
 
@@ -141,7 +141,7 @@
   </row>
   <divider color="subtle"/>
   <row align=start gap={3}>
-    ![原回答中的配图 2](PhotoCurator_开发方案_图片/image_02.jpg)
+    *原回答中的配图 2（请见原始分享）*
     <box flex="1" gap={1}>
       **MUSIQ — Multi-scale Image Quality Transformer**
 
@@ -155,7 +155,7 @@
   </row>
   <divider color="subtle"/>
   <row align=start gap={3}>
-    ![原回答中的配图 3](PhotoCurator_开发方案_图片/image_03.jpg)
+    *原回答中的配图 3（请见原始分享）*
     <box flex="1" gap={1}>
       **LAION Aesthetic Predictor**
 
@@ -190,7 +190,7 @@
 可以使用 Qwen3-VL 或其他能够接受图片输入的视觉语言模型。
 
 <row align=start gap={3}>
-  ![原回答中的配图 4](PhotoCurator_开发方案_图片/image_04.jpg)
+  *原回答中的配图 4（请见原始分享）*
   <box flex="1" gap={1}>
     **Qwen3-VL**
 
@@ -212,7 +212,7 @@
 
 <box border radius="lg" padding={3} gap={2}>
   <row align=center gap={3}>
-    ![原回答中的配图 5](PhotoCurator_开发方案_图片/image_05.jpg)
+    *原回答中的配图 5（请见原始分享）*
     <box flex="1" gap={1}>
       **IMG_001.jpg**
       <title size="2xl" color="success">7.8 / 10</title>
@@ -529,7 +529,7 @@ caption_input = {
     **Instagram Caption Preview**
     <badge color="success">示意生成结果</badge>
   </row>
-  ![原回答中的配图 6](PhotoCurator_开发方案_图片/image_06.jpg)
+  *原回答中的配图 6（请见原始分享）*
   **在城市的缝隙里，收集一些温柔的瞬间。**
 
   从街道、建筑，到偶然经过的人群。比起寻找目的地，更喜欢记录那些不经意出现的光影。
@@ -769,7 +769,7 @@ Agent 应该：
 <box border radius="lg" padding={3} gap={3}>
   **问卷原型：对一组照片进行评价**
   <text color="secondary" size="xs">以下是实际调查问卷的交互原型，暂以示例选片为对象。</text>
-  ![原回答中的配图 7](PhotoCurator_开发方案_图片/image_07.jpg)
+  *原回答中的配图 7（请见原始分享）*
   {#each criteria as c,i}
     <box gap={1}>
       **{i+1}. {c.name}**

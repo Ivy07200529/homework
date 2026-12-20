@@ -548,6 +548,75 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.turn("改成3张", preview=True)["status"], "preview")
         self.assertEqual(len(self.turn("换个文案")["ordered"]), 2)
 
+    def test_confirmation_uses_assistant_clarification(self):
+        result = quick_plan("选2张评分最高的，不配文", None, date.today())
+        with patch.object(
+            workflow,
+            "model_plan",
+            side_effect=[
+                Clarify("樱花和其他题材暂定 5：4，可以吗？"),
+                (result, {"planner": "model"}),
+            ],
+        ) as planner:
+            first = workflow.run_agent("用不同题材体现一个很长的周末", photos=self.photos)
+            second = workflow.run_agent("就用这个比例", photos=self.photos)
+        self.assertEqual(first["status"], "clarify")
+        self.assertEqual(second["status"], "ok")
+        query = planner.call_args.args[0]
+        self.assertIn("暂定 5：4", query)
+        self.assertIn("确认采用助手刚才建议的 5:4", query)
+        self.assertEqual(second["context"]["recent_turns"][-1]["assistant"], first["message"])
+
+    def test_specific_subject_uses_direct_evidence_when_descriptions_miss(self):
+        from src.modules.local_selection import LocalSelection
+
+        rows = assessment.assess_photos(sorted(self.photos.glob("*.jpg")))
+
+        def inspect(batch, stats, *, prompt):
+            for entry in batch:
+                entry.update(
+                    vision="pass" if entry["image_id"] == rows[0]["image_id"] else "unknown",
+                    source="api",
+                    reason="复核示例",
+                )
+
+        request = {
+            "count": 2,
+            "selection_strategy": "aesthetic_only",
+            "quotas": [
+                {
+                    "name": "特定广告牌",
+                    "minimum": 1,
+                    "filters": {"text_requirement": "夜晚可见原神广告牌"},
+                }
+            ],
+        }
+        with (
+            patch("src.modules.subject_review.inspect_images", side_effect=inspect) as api,
+            patch("src.modules.local_selection.LocalSelection.text", side_effect=OSError("no weights")),
+        ):
+            selected = LocalSelection(rows, request, reasoning_mode="vision").run()
+            offline = LocalSelection(rows, request, reasoning_mode="local").run()
+        api.assert_called_once()
+        self.assertTrue(selected["constraints_satisfied"])
+        self.assertIn(rows[0]["image_id"], selected["selected_ids"])
+        self.assertFalse(offline["constraints_satisfied"])
+
+    def test_ambient_request_removes_invented_required_groups(self):
+        from types import SimpleNamespace
+        from src.agent.planner import preserve_ambient_intent
+
+        plan = SimpleNamespace(
+            groups=[object()], quotas=[object()], theme="", selection_strategy="aesthetic_only"
+        )
+        self.assertFalse(
+            preserve_ambient_intent(
+                plan, "选9张，必须包含夜晚的原神广告牌，能体现出我们度过了一个很长的周末"
+            )
+        )
+        self.assertTrue(preserve_ambient_intent(plan, "选9张，能体现出我们度过了一个很长的周末"))
+        self.assertEqual((plan.groups, plan.quotas, plan.selection_strategy), ([], [], "balanced"))
+
     def test_numeric_limits_and_midnight(self):
         job = quick_plan("选六张，至少两张有人，最多一张横图，按时间排序", None, date.today())
         self.assertEqual([(q.minimum, q.maximum) for q in job.request.quotas], [(2, None), (0, 1)])

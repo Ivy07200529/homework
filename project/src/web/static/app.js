@@ -61,6 +61,7 @@ function button(text, fn, cls = "", symbol = "") {
 const linkAlbum = new URLSearchParams(location.search).get("album");
 let key = /^dir_[a-f0-9]{16}$/.test(linkAlbum) ? linkAlbum : localStorage.getItem("pcAlbum") || "main",
   tab = "work",
+  galleryView = localStorage.getItem("pcGalleryView") || "grid",
   data,
   record,
   photos,
@@ -92,14 +93,6 @@ function toast(msg) {
   toastId = setTimeout(() => ($("toast").hidden = true), 3200);
 }
 function notice(msg = "", loading = false) {
-  if (!loading && msg.startsWith("预分析完成") && !msg.includes("异常")) {
-    $("count").title = msg;
-    msg = "";
-  }
-  if (!loading && msg.startsWith("已恢复上一版")) {
-    toast("已恢复上一版");
-    msg = "";
-  }
   $("notice").textContent = msg;
   $("notice").hidden = !msg;
   $("notice").classList.toggle("busy", loading);
@@ -242,6 +235,61 @@ function tile(uid, i = -1, r = record) {
   };
   return e;
 }
+function drawGalleryView() {
+  const preview = galleryView === "moments";
+  $("photos").hidden = preview;
+  $("galleryHint").hidden = preview;
+  $("moments").hidden = !preview;
+  $("photos").classList.toggle("list", galleryView === "list");
+  $("scores").hidden = preview;
+  for (const [id, mode] of [
+    ["gridBtn", "grid"],
+    ["listBtn", "list"],
+    ["momentsBtn", "moments"],
+  ]) {
+    $(id).classList.toggle("selected", galleryView === mode);
+    $(id).setAttribute("aria-pressed", String(galleryView === mode));
+  }
+  const panel = $("moments");
+  panel.replaceChildren();
+  if (!preview) return;
+  if (!record?.ids.length) {
+    panel.append(el("p", "empty", "选片后可在这里预览朋友圈。"));
+    return;
+  }
+
+  const post = el("article", "moments-post");
+  const avatar = el("div", "moments-avatar", "我");
+  avatar.setAttribute("aria-hidden", "true");
+  const content = el("div", "moments-content");
+  content.append(el("p", "moments-name", "我"));
+  if (record.caption) content.append(el("p", "moments-caption", record.caption));
+  const cells = el("div", "moments-grid");
+  const ids = record.ids.slice(0, 9);
+  cells.dataset.count = String(ids.length);
+  ids.forEach((uid, i) => {
+    const photo = button("", () => photoModal(uid, i), "moments-photo");
+    photo.setAttribute("aria-label", "查看第 " + (i + 1) + " 张照片");
+    photo.append(image(uid));
+    cells.append(photo);
+  });
+  content.append(cells);
+  const footer = el("div", "moments-footer");
+  footer.append(el("span", "", "刚刚"), el("span", "moments-more", "··"));
+  footer.lastChild.setAttribute("aria-hidden", "true");
+  content.append(footer);
+  if (record.ids.length > ids.length)
+    content.append(
+      el(
+        "p",
+        "moments-extra",
+        "单条预览展示前 9 张，另有 " + (record.ids.length - 9) + " 张可在网格中查看。",
+      ),
+    );
+  post.append(avatar, content);
+  panel.append(post);
+}
+
 function draw() {
   photos = new Map(data.photos.map((p) => [p.id, p]));
   record = data.current;
@@ -251,7 +299,8 @@ function draw() {
         new Option(
           k === "main"
             ? "本地相册"
-            : data.folderNames?.[k] || "导入 · " + k.slice(4, 8) + " " + k.slice(9, 11) + ":" + k.slice(11, 13),
+            : data.folderNames?.[k] ||
+                "导入 · " + k.slice(4, 8) + " " + k.slice(9, 11) + ":" + k.slice(11, 13),
           k,
           false,
           k === key,
@@ -269,36 +318,8 @@ function draw() {
       ),
     ]),
   );
-  const d = $("dialogue");
-  d.replaceChildren();
-  if (record && !fresh) {
-    d.append(el("div", "bubble", record.query));
-    const reply = el("div", "reply");
-    const text = el("div");
-    const ids = record.ids;
-    const avg = ids.reduce((a, id) => a + (photos.get(id)?.score || 0), 0) / ids.length;
-    text.append(
-      "从 " + data.photos.length + " 张照片中选出 ",
-      el("strong", "", ids.length + " 张"),
-      "，平均审美分 ",
-      el("strong", "", avg.toFixed(2)),
-      "。",
-    );
-    const hint = record.notes.find((n) => n.includes("对近似"));
-    if (hint) text.append(hint.split("，")[0] + "，已避开重复。");
-    reply.append(icon("spark", 19), text);
-    d.append(reply);
-    for (const p of record.preferences)
-      d.append(
-        el("p", "details", (p.met ? "✓ " : "○ ") + p.term + " · " + p.hits + " 张，" + p.explanation),
-      );
-    const details = el("details", "details");
-    details.append(el("summary", "", "查看选片记录"));
-    for (const note of record.notes) details.append(el("p", "", note));
-    details.append(el("p", "", fmtVersion(record.version) + " · " + record.seconds + " 秒"));
-    d.append(details);
-  } else
-    d.append(el("p", "", "想从这组照片里挑出什么？试试「选6张评分最高的，最好2张樱花，可选小鹿」。"));
+  drawGalleryView();
+  drawConversation(data.status);
   $("caption").textContent = record?.caption || "选好照片后，可以在这里生成配文。";
   $("source").textContent = record?.caption
     ? (record.source === "writer" ? "模型配文" : "本地短句") + " · " + record.caption.length + " 字"
@@ -309,6 +330,108 @@ function draw() {
     ...["换一组", "按评分排序", "为什么选这几张"].map((q) => button(q, () => run(q))),
   );
   view(tab);
+}
+const activityLabels = {
+  plan: "理解需求",
+  scan: "按元数据预筛",
+  assess: "读取缓存与分析照片",
+  select: "校验约束并选片",
+  reuse: "核对上轮入选照片",
+  arrange: "整理顺序与描述",
+  write: "准备配文",
+  render: "导出成品",
+};
+function drawConversation(status = {}) {
+  const box = $("dialogue");
+  const open = new Set([...box.querySelectorAll("details[open]")].map((node) => node.dataset.id));
+  const top = box.scrollTop;
+  const nearEnd = box.scrollHeight - top - box.clientHeight < 48;
+  box.replaceChildren();
+  const turns = fresh ? [] : data?.conversation || [];
+  const indexed = data?.album_activity;
+  if (indexed?.assistant) appendTurn({ ...indexed, id: "album", user: "" });
+  for (const turn of turns) appendTurn(turn);
+  if (status.busy || status.error) {
+    const steps = status.steps || [];
+    appendTurn({
+      id: "running",
+      user: status.query,
+      status: status.error ? "blocked" : "running",
+      assistant: status.msg,
+      activity: steps,
+      trace: [],
+      context: status.context,
+    });
+  }
+  if (!box.children.length && record && !fresh) {
+    appendTurn({
+      id: record.version,
+      user: record.query,
+      assistant: "当前作品含 " + record.ids.length + " 张照片。",
+      preferences: record.preferences,
+      notes: record.notes,
+      status: "ok",
+    });
+  }
+  if (fresh || !box.children.length)
+    box.append(
+      el(
+        "p",
+        "conversation-hint",
+        fresh ? "下一条会开始新对话。" : "描述你希望看到的照片，或从已有作品继续调整。",
+      ),
+    );
+  box.scrollTop = nearEnd ? box.scrollHeight : top;
+
+  function appendTurn(turn) {
+    const article = el("article", "conversation-turn");
+    if (turn.user) article.append(el("div", "bubble", turn.user));
+    const reply = el(
+      "div",
+      "reply " + (["blocked", "clarify"].includes(turn.status) ? "reply-attention" : ""),
+    );
+    reply.append(icon("spark", 19), el("div", "reply-text", turn.assistant));
+    article.append(reply);
+    for (const pref of turn.preferences || [])
+      article.append(
+        el(
+          "p",
+          "details",
+          (pref.met ? "✓ " : "○ ") + pref.term + " · " + pref.hits + " 张，" + pref.explanation,
+        ),
+      );
+    const trace = turn.trace || [];
+    const elapsed = new Map(trace.map((step) => [activityLabels[step.node] || step.node, step.seconds]));
+    const steps = [...new Set([...(turn.activity || []), ...elapsed.keys()])];
+    if (steps.length || turn.notes?.length || turn.plan) {
+      const details = el("details", "details");
+      details.dataset.id = turn.id;
+      details.open = turn.status === "running" || turn.status === "preview" || open.has(turn.id);
+      details.append(el("summary", "", turn.plan ? "查看计划与运行步骤" : "查看运行步骤"));
+      const ordered = el("ol", "activity");
+      for (const step of steps) {
+        const seconds = elapsed.get(step);
+        ordered.append(
+          el("li", "", seconds === undefined ? step : step + " · " + seconds.toFixed(2) + " 秒"),
+        );
+      }
+      details.append(ordered);
+      for (const note of turn.notes || []) details.append(el("p", "", note));
+      if (turn.plan) details.append(el("pre", "", JSON.stringify(turn.plan, null, 2)));
+      article.append(details);
+    }
+    if (turn.context?.query) {
+      const details = el("details", "details");
+      details.dataset.id = turn.id + "-context";
+      details.open = open.has(details.dataset.id);
+      details.append(
+        el("summary", "", "查看规划上下文"),
+        el("pre", "", JSON.stringify(turn.context, null, 2)),
+      );
+      article.append(details);
+    }
+    box.append(article);
+  }
 }
 function view(name) {
   tab = name;
@@ -374,31 +497,31 @@ function showResult(r) {
 }
 async function load() {
   data = await api("state/" + key);
-  history.replaceState(null,"",key.startsWith("dir_") ? "/?album="+key : "/");
+  history.replaceState(null, "", key.startsWith("dir_") ? "/?album=" + key : "/");
   draw();
-  notice(data.status.msg, data.status.busy);
+  notice("", data.status.busy);
   if (data.status.busy) await poll();
-  else if (key.startsWith("dir_") && !data.photos.length && !data.status.msg && !data.status.plan) await job("index");
+  else if (key.startsWith("dir_") && !data.photos.length && !data.status.msg && !data.status.plan)
+    await job("index");
 }
 async function poll() {
   let s;
   do {
     await new Promise((res) => setTimeout(res, 550));
     s = await api("progress/" + key);
-    notice(s.msg, s.busy);
+    drawConversation(s);
+    notice("", s.busy);
   } while (s.busy);
   await load();
-  if (s.plan) {
-    const pre = el("pre", "", JSON.stringify(s.plan, null, 2));
-    modal("计划预览 · 尚未执行", pre);
-  }
 }
 async function job(kind, query = "") {
   if (busy) return;
   $("modal").close();
-  notice("正在准备…", true);
+  drawConversation({ busy: true, msg: "正在提交…", query });
+  notice("", true);
   try {
     await api("job", { kind, query, key, online, fresh });
+    if (kind === "preview") view("work");
     if (kind === "run") {
       fresh = false;
       $("query").value = "";
@@ -501,12 +624,17 @@ $("copy").onclick = async () => {
     toast("请手动选择文字复制");
   }
 };
-$("gridBtn").onclick = $("listBtn").onclick = (e) => {
-  const list = e.currentTarget.id === "listBtn";
-  $("photos").classList.toggle("list", list);
-  $("gridBtn").classList.toggle("selected", !list);
-  $("listBtn").classList.toggle("selected", list);
-};
+for (const [id, mode] of [
+  ["gridBtn", "grid"],
+  ["listBtn", "list"],
+  ["momentsBtn", "moments"],
+]) {
+  $(id).onclick = () => {
+    galleryView = mode;
+    localStorage.setItem("pcGalleryView", mode);
+    drawGalleryView();
+  };
+}
 document.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => view(b.dataset.tab)));
 function setMode(v) {
   online = v;

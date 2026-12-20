@@ -17,7 +17,9 @@ from PIL import Image, ImageOps
 
 from src import ROOT
 from src.agent import album
+from src.agent.conversation import recent_turns
 from src.agent.workflow import SESSIONS, SHANGHAI, run_agent
+from src.modules.assessment import write_json
 from src.modules.preferences import matches
 
 STATIC = Path(__file__).parent / "static"
@@ -141,7 +143,7 @@ def state(key):
                 "time": r["metadata"]["captured_at"],
                 "desc": r.get("description"),
                 "critique": r.get("explanation"),
-                "preserve": matches(r,"合照"),
+                "preserve": matches(r, "合照"),
                 "w": r["width"],
                 "h": r["height"],
             },
@@ -171,13 +173,25 @@ def state(key):
         "photos": sorted(gallery.values(), key=lambda r: -r["score"]),
         "current": active,
         "history": history,
+        "conversation": recent_turns(SESSIONS / session(key), root),
+        "album_activity": read_json(SESSIONS / session(key) / "album_activity.json"),
         "status": STATUS.get(key, {}),
     }
 
 
 def execute(key, kind, query, online, fresh):
+    initial = STATUS[key]
+    steps = []
+
     def update(msg):
-        STATUS[key] = {"busy": True, "msg": msg}
+        if msg not in steps:
+            steps.append(msg)
+        STATUS[key] = {**initial, "busy": True, "msg": msg, "steps": steps[:]}
+
+    def show_context(context):
+        nonlocal initial
+        initial = {**initial, "context": context}
+        STATUS[key] = {**STATUS[key], "context": context}
 
     root = locate(key)
     try:
@@ -187,6 +201,10 @@ def execute(key, kind, query, online, fresh):
             note = f"预分析完成，{stats['indexed']} 张已入库，复用 {stats['reused']} 张。"
             if stats["errors"]:
                 note += f" {len(stats['errors'])} 项异常：{stats['errors'][0][1][:140]}"
+            write_json(
+                SESSIONS / session(key) / "album_activity.json",
+                {"status": "ok", "assistant": note, "activity": steps[:]},
+            )
             ids = {item["row"]["image_id"] for item in album.read(root).values()}
             previous = current(key).get("ordered", [])
             if ids and (not previous or any(r["image_id"] not in ids for r in previous)):
@@ -197,6 +215,7 @@ def execute(key, kind, query, online, fresh):
                 kind = "run"
                 fresh = True
                 online = False
+                initial = {**initial, "query": query}
         if kind in ("run", "preview"):
             report = run_agent(
                 query,
@@ -206,6 +225,7 @@ def execute(key, kind, query, online, fresh):
                 preview=kind == "preview",
                 fresh=fresh,
                 progress=update,
+                on_context=show_context,
             )
             if report["status"] == "preview":
                 STATUS[key] = {"busy": False, "plan": report["job"], "msg": "已解析，未执行选片。"}
@@ -215,7 +235,13 @@ def execute(key, kind, query, online, fresh):
                 note = f"评分完成，记录保存在 {report['out']}"
         STATUS[key] = {"busy": False, "msg": note}
     except Exception as exc:
-        STATUS[key] = {"busy": False, "msg": "任务中断：" + str(exc)[:280]}
+        STATUS[key] = {
+            **initial,
+            "busy": False,
+            "msg": "任务中断：" + str(exc)[:280],
+            "error": True,
+            "steps": steps[:],
+        }
 
 
 def submit(key, kind, query="", online=False, fresh=False):
@@ -227,7 +253,7 @@ def submit(key, kind, query="", online=False, fresh=False):
     with LOCK:
         if STATUS.get(key, {}).get("busy"):
             raise ValueError("当前相册正在处理，请稍候。")
-        STATUS[key] = {"busy": True, "msg": "排队中"}
+        STATUS[key] = {"busy": True, "msg": "排队中", "query": query, "kind": kind, "steps": []}
         QUEUE.submit(execute, key, kind, query, online, fresh)
 
 

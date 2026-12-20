@@ -266,7 +266,100 @@ small {
 }
 .gallery > .line {
   margin: 0 0 15px;
-  height: 36px;
+  min-height: 36px;
+}
+#momentsBtn {
+  white-space: nowrap;
+}
+.moments {
+  padding: clamp(13px, 3vw, 28px);
+  background: #fff;
+  border: 1px solid #e6e7e1;
+  border-radius: 12px;
+}
+.moments-post {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  gap: 11px;
+  max-width: 440px;
+  margin-inline: auto;
+  padding-bottom: 15px;
+  border-bottom: 1px solid #eee;
+}
+.moments-avatar {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 5px;
+  background: #ebf0ed;
+  color: #496656;
+  font-weight: 600;
+}
+.moments-name {
+  margin: 0 0 5px;
+  color: #576b95;
+  font-size: 16px;
+  font-weight: 650;
+}
+.moments-caption {
+  margin: 0 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #1e1e1e;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.moments-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  max-width: 312px;
+}
+.moments-grid[data-count="4"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 207px;
+}
+.moments-grid[data-count="1"] {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 188px;
+}
+.moments-photo {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 0;
+  background: #f0f0f0;
+}
+.moments-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.moments-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 10px;
+  color: #777;
+  font-size: 12px;
+}
+.moments-more {
+  padding: 0 7px;
+  border-radius: 4px;
+  background: #f5f5f5;
+  color: #576b95;
+  letter-spacing: 2px;
+  font-weight: 700;
+}
+.moments-extra {
+  margin: 8px 0 0;
+  color: #777;
+  font-size: 12px;
 }
 .counter {
   background: #eaeae5;
@@ -431,9 +524,33 @@ aside {
   margin: 19px 0;
   line-height: 1.75;
   font-size: 14px;
-  max-height: 300px;
+  max-height: min(56vh, 540px);
   overflow: auto;
   overflow-wrap: anywhere;
+}
+.conversation-turn {
+  padding: 8px 2px 13px;
+}
+.conversation-turn + .conversation-turn {
+  border-top: 1px solid var(--line, #e6e4df);
+}
+.reply-text {
+  white-space: pre-wrap;
+  min-width: 0;
+}
+.reply-attention {
+  color: #8b3b20;
+}
+.activity {
+  margin: 8px 0;
+  padding-left: 19px;
+}
+#dialogue pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.conversation-hint {
+  color: #73756e;
 }
 .bubble {
   background: #f3f3ef;

@@ -3,6 +3,8 @@
 import argparse
 import hashlib
 import json
+import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -13,6 +15,7 @@ from src.assess import EXTENSIONS
 from src.models import aesthetic_model, vlm_model
 from src.modules.assessment import CACHE, assess_photos, vision_version, write_json
 from src.modules.selection import FEATURE_CACHE, _image_vector
+from src.modules.selection_request import category_match
 
 DIRECTORY = ROOT / ".local" / "albums"
 
@@ -70,6 +73,43 @@ def lookup(items, path):
         )
 
 
+def planning_evidence(album, query):
+    """A small sample from the current index, without running models or exposing paths."""
+    items = read(album)
+    rows = {}
+    for path, entry in items.items():
+        try:
+            row = lookup({path: entry}, Path(path))
+        except OSError:
+            continue
+        if row and row.get("description"):
+            rows[row["image_id"]] = row
+    counts = Counter()
+    samples = {}
+    for row in rows.values():
+        for term in ("樱花", "食物", "饮品", "人物", "建筑", "动物", "街景", "风景"):
+            if category_match(row, term):
+                counts[term] += 1
+                samples.setdefault(term, row["description"][:90])
+    terms = {
+        query[i : i + 2]
+        for i in range(len(query) - 1)
+        if re.fullmatch(r"[\u4e00-\u9fff]{2}", query[i : i + 2])
+    }
+    ranked = sorted(
+        rows.values(), key=lambda r: sum(t in r["description"] for t in terms), reverse=True
+    )
+    return {
+        "indexed_files": len(items),
+        "described_images": len(rows),
+        "observed_categories": dict(counts),
+        "category_examples": samples,
+        "related_examples": [
+            r["description"][:110] for r in ranked[:6] if any(t in r["description"] for t in terms)
+        ],
+    }
+
+
 def build(album, *, vision=False, clip=True, progress=print, workers=None):
     album = Path(album).resolve()
     if not album.is_dir():
@@ -95,7 +135,7 @@ def build(album, *, vision=False, clip=True, progress=print, workers=None):
                 if row:
                     reused += 1
                 else:
-                    row = assess_photos([path], cached_vision=True)[0]
+                    row = assess_photos([path], cached_vision=not vision)[0]
                 if row["status"] == "error":
                     raise ValueError(row["error"])
                 if clip:

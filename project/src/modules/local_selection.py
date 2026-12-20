@@ -74,11 +74,12 @@ class LocalSelection:
         state = verdict["status"] if verdict else "unknown"
         return state, [] if state == "pass" else [filters.text_requirement]
 
-    def __init__(self, assessments, request, reasoning_mode="local"):
+    def __init__(self, assessments, request, reasoning_mode="local", progress=None):
         if reasoning_mode not in ("local", "text", "fusion", "vision"):
             raise ValueError("未知选片模式")
         self.style_scores = []
         self.mode = reasoning_mode
+        self.progress = progress
         self.reviews = {}
         self.usage = dict(text_calls=0, vision_calls=0)
         self.task = t = Request.parse_obj(request).copy(deep=True)
@@ -96,6 +97,7 @@ class LocalSelection:
         self.images, self.texts = {}, {}
         self.matches = None
         self.sims = None
+        self.subject_reviews = []
         try:
             resolve_ids(t, rows)
         except ValueError as exc:
@@ -104,7 +106,10 @@ class LocalSelection:
         hard = t.hard_constraints
         if reasoning_mode != "local" or any(f.text_requirement for f in [hard]+[x.filters for x in t.groups+t.quotas]):
             from src.modules.text_review import review
-            self.reviews, self.usage = review(rows, t,cache_only=reasoning_mode=="local")
+            self.reviews, self.usage = review(rows, t,cache_only=reasoning_mode=="local",progress=progress)
+        if reasoning_mode == "vision":
+            from src.modules.subject_review import review_shortages
+            self.subject_reviews = review_shortages(self, rows, progress or (lambda _:None))
         for row in rows:
             uid = row["image_id"]
             if uid == t.reference_id:
@@ -239,7 +244,7 @@ class LocalSelection:
                       constraints_satisfied=False, unmet_constraints=list(self.problems),
                       selected_ids=[], selected=[], selected_photos=[], pending_reviews=self.pending,
                       skipped=self.skipped, api_usage=self.usage, text_reviews=list(self.reviews.values()),
-                      style_scores=self.style_scores, group_shortages=self.shortages,
+                      style_scores=self.style_scores, subject_reviews=self.subject_reviews, group_shortages=self.shortages,
                       near_duplicate_pairs=self.conflicts)
         if self.problems:
             return result
