@@ -28,9 +28,13 @@ def main():
     if not images:
         parser.error("目录中没有支持的照片")
     results = []
+    if args.vision:
+        from src.modules.vision_batch import analyze_batch
+        prepared,report=analyze_batch(images,progress=print)
+        write_json(output.with_suffix(".vision.json"),report)
     for index, path in enumerate(images, 1):
         print(f"[{index}/{len(images)}] {path}", flush=True)
-        result = assess_photos([path], vision=args.vision)[0]
+        result = prepared[index-1] if args.vision else assess_photos([path])[0]
         results.append(result)
         print(result["status"], result["aesthetic_score"], result["error"] or "", flush=True)
     write_json(output, results)

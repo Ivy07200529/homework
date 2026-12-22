@@ -48,6 +48,35 @@ _DIGITS = "一二三四五六七八九"
 _REFERENCE = re.compile(r"(?:图\s*([0-9一二三四五六七八九十]+)|第\s*([0-9一二三四五六七八九十]+)\s*张)")
 
 
+def mentions_number(text):
+    return bool(_REFERENCE.search(text))
+
+
+def bind_references(order, draft, *, previous_order=None):
+    """Bind literal figure numbers to evidence IDs and move them with swapped photos."""
+    before = previous_order if previous_order is not None else order
+    positions = {}
+
+    def replace(match):
+        raw = match[1] or match[2]
+        if len(raw) != 1 or raw not in _DIGITS + "123456789":
+            raise ValueError("图号应在 1 到 9 之间")
+        old = int(raw) if raw.isdigit() else _DIGITS.index(raw) + 1
+        if old > len(before) or before[old-1] not in draft["evidence"]:
+            raise ValueError("文案中的图号缺少对应的照片依据")
+        key = before[old-1]
+        if draft.get("positions", {}).get(key, old) != old or key not in order:
+            raise ValueError("文案引用的照片已经变更")
+        new = order.index(key) + 1
+        if new > 9:
+            raise ValueError("照片已移出九宫格")
+        positions[key] = new
+        return match[0].replace(raw, str(new) if raw.isdigit() else _DIGITS[new-1])
+
+    text = _REFERENCE.sub(replace, draft["caption"])
+    return {**draft, "caption": text, "positions": positions}
+
+
 def choose_draft(order, drafts, observations=None):
     """Validate evidence and explicit references against the final reading order."""
     positions = {key: i + 1 for i, key in enumerate(order)}
@@ -65,10 +94,11 @@ def choose_draft(order, drafts, observations=None):
                 k not in evidence or positions[k] != v for k, v in expected.items()):
             continue
         # Explicit figure numbers require an ID binding. Never silently reuse a stale line.
-        refs = [a or b for a, b in _REFERENCE.findall(text)]
-        if any(len(x) != 1 or x not in _DIGITS + "123456789" or
-               (int(x) if x.isdigit() else _DIGITS.index(x)+1) not in expected.values()
-               for x in refs):
+        try:
+            refs = bind_references(order, option)["positions"]
+        except ValueError:
+            continue
+        if not refs.keys() <= expected.keys():
             continue
         adjacent = option.get("adjacent")
         if adjacent:
@@ -85,7 +115,7 @@ def choose_draft(order, drafts, observations=None):
     return None
 
 
-def plan_moment(ids, text, visual=None, *, observations=None, drafts=()):
+def plan_moment(ids, text, visual=None, *, observations=None, drafts=(), keep_order=False):
     """Return a permutation, three physical rows and flexible narrative groups."""
     if (isinstance(ids, str) or len(ids) != 9
             or any(not isinstance(k, str) or not k.strip() for k in ids) or len(set(ids)) != 9):
@@ -96,7 +126,7 @@ def plan_moment(ids, text, visual=None, *, observations=None, drafts=()):
     if visual is not None:
         similarity = 0.55 * similarity + 0.45 * check_similarity(visual)
 
-    layouts = _layouts()
+    layouts = np.arange(9)[None, :] if keep_order else _layouts()
     series = similarity.copy()
     neighbors = similarity.copy()
     for i, j in combinations(range(9), 2):

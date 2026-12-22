@@ -1,19 +1,28 @@
 """Translate natural language into the existing, validated photo selection format."""
+from copy import deepcopy
 from time import perf_counter
 from typing import Literal
 
 import requests
 from dotenv import dotenv_values
-from pydantic.v1 import StrictStr, Field
+from pydantic.v1 import Field, StrictStr
 
 from src import ROOT
 from src.models.vlm_model import VisionConfig
 from src.modules.assessment import write_json
-from src.modules.selection_request import Request, Positive, Natural, WEIGHTS, Schema
+from src.modules.selection_request import (
+    WEIGHTS,
+    Category,
+    Natural,
+    Positive,
+    Request,
+    Schema,
+)
 from src.modules.text_review import digest
 
 
 class Conditions(Schema):
+    category: Category | None = None
     min_people: Natural | None = Field(...)
     max_people: Natural | None = Field(...)
     orientation: Literal["horizontal", "vertical", "square"] | None = Field(...)
@@ -90,9 +99,9 @@ class Plan(Schema):
         return task.dict(exclude_unset=True, exclude_none=True)
 
 
-def response_schema():
+def response_schema(*, agent=False):
     # Pydantic v1 omits null alternatives in required nullable fields.
-    schema = Plan.schema(ref_template="#/$defs/{model}").copy()
+    schema = deepcopy(Plan.schema(ref_template="#/$defs/{model}"))
     definitions = schema["$defs"] = schema.pop("definitions")
     schema["properties"]["selection_strategy"]["enum"] = list(WEIGHTS)
     for model in (Plan, Conditions, Limit):
@@ -100,6 +109,11 @@ def response_schema():
         for name, field in model.__fields__.items():
             if field.allow_none:
                 fields[name] = {"anyOf": [fields[name], {"type": "null"}]}
+    if agent:
+        definitions["Conditions"]["required"].append("category")
+    else:
+        # Keep stand-alone clients and cached plans on their existing format.
+        del definitions["Conditions"]["properties"]["category"]
     return schema
 
 

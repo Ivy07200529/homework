@@ -1,4 +1,5 @@
 """Offline contract tests. Neither model weights nor an API key are needed."""
+
 import io
 import json
 import tempfile
@@ -22,30 +23,93 @@ class AssessmentTest(unittest.TestCase):
         self.path = Path(temp) / "照片.jpg"
         Image.new("RGB", (1600, 800), "red").save(self.path)
         self.enterContext(patch.object(assessment, "CACHE", Path(temp) / "cache"))
-        self.score = self.enterContext(patch.object(assessment.aesthetic_model, "predict",
-                                                    return_value=4.1234))
+        self.score = self.enterContext(
+            patch.object(assessment.aesthetic_model, "predict", return_value=4.1234)
+        )
         self.post = self.enterContext(patch.object(vlm_model.requests, "post"))
         self.config = self.enterContext(patch.object(vlm_model.VisionConfig, "read"))
         self.config.return_value = vlm_model.VisionConfig("test-only")
         self.post.return_value.status_code = 200
         self.details = {
             "attributes": {
-                "composition": "unknown", "color_style": "unknown", "lighting": "unknown",
-                "scene": "unknown", "mood": "unknown", "subject": "unknown",
-                "objects": [], "people_count": None, "has_visible_face": None,
-                "scene_types": ["unknown"], "photography_style": ["unknown"],
-                "shot_type": "unknown", "environment": "unknown",
-                "time_of_day": "unknown", "visual_elements": ["unknown"],
+                "composition": "unknown",
+                "color_style": "unknown",
+                "lighting": "unknown",
+                "scene": "unknown",
+                "mood": "unknown",
+                "subject": "unknown",
+                "objects": [],
+                "people_count": None,
+                "has_visible_face": None,
+                "scene_types": ["unknown"],
+                "photography_style": ["unknown"],
+                "shot_type": "unknown",
+                "environment": "unknown",
+                "time_of_day": "unknown",
+                "visual_elements": ["unknown"],
             },
             "description": "红色画面",
             "explanation": "红色覆盖整个画面，色调统一。",
         }
-        self.reply = {"status": "completed", "output": [
-            {"type": "reasoning"},
-            {"type": "message", "content": [
-                {"type": "output_text", "text": json.dumps(self.details)}]},
-        ], "usage": {"input_tokens": 120, "output_tokens": 40}}
+        self.reply = {
+            "status": "completed",
+            "output": [
+                {"type": "reasoning"},
+                {
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": json.dumps(self.details)}],
+                },
+            ],
+            "usage": {"input_tokens": 120, "output_tokens": 40},
+        }
         self.post.return_value.json.return_value = self.reply
+
+    def test_concurrent_requests_keep_order_and_deduplicate(self):
+        from threading import Barrier
+
+        from src.modules.vision_batch import analyze_batch
+
+        other = self.path.with_name("other.jpg")
+        Image.new("RGB", (20, 20), "blue").save(other)
+        barrier = Barrier(2, timeout=5)
+
+        def reply(*args, **kwargs):
+            barrier.wait()
+            return self.post.return_value
+
+        self.post.side_effect = reply
+        rows, report = analyze_batch([other, self.path, other], workers=2)
+        self.assertEqual(report["peak"], 2)
+        self.assertEqual(self.post.call_count, 2)
+        self.assertEqual([r["image_path"] for r in rows], list(map(str, [other, self.path, other])))
+        self.assertTrue(rows[2]["cache_hit"]["vision"])
+        self.assertIsNone(rows[2]["usage"])
+        self.assertEqual(analyze_batch([other, self.path])[1]["pending"], 0)
+
+    def test_failed_batch_retries_only_transient_errors(self):
+        from src.modules.vision_batch import prepare
+
+        with (
+            patch("src.modules.vision_batch.time.sleep"),
+            patch.object(
+                vlm_model, "analyze", side_effect=[vlm_model.VisionError("HTTP 503"), self.details]
+            ) as call,
+        ):
+            result = prepare([self.path], workers=1, progress=None)
+            self.assertEqual(call.call_count, 2)
+            self.assertEqual(result["errors"], 0)
+        with self.assertRaises(ValueError):
+            prepare([self.path], workers=25)
+
+    def test_auth_failure_stops_new_calls(self):
+        from src.modules.vision_batch import prepare
+
+        other = self.path.with_name("other.jpg")
+        Image.new("RGB", (20, 20), "blue").save(other)
+        self.post.return_value.status_code = 401
+        result = prepare([self.path, other], workers=1, progress=None)
+        self.assertEqual(result["errors"], 2)
+        self.post.assert_called_once()
 
     def test_batch_order_invalid_file_and_reuse(self):
         bad = self.path.with_name("broken.jpg")
@@ -94,8 +158,12 @@ class AssessmentTest(unittest.TestCase):
 
     def test_invalid_api_output_not_cached(self):
         part = self.reply["output"][1]["content"][0]
-        for text in ["broken", "{}", json.dumps({**self.details, "description": "  "}),
-                     json.dumps({**self.details, "aesthetic_score": 10})]:
+        for text in [
+            "broken",
+            "{}",
+            json.dumps({**self.details, "description": "  "}),
+            json.dumps({**self.details, "aesthetic_score": 10}),
+        ]:
             part["text"] = text
             row = assessment.assess_photos([self.path], vision=True)[0]
             self.assertEqual(row["status"], "partial")

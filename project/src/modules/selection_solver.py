@@ -22,7 +22,7 @@ def greedy(edges, required, k, values, sims, gamma):
     return chosen, trace
 
 
-def optimize(edges, required, counts, bounds, values, sims, gamma):
+def optimize(edges, required, counts, bounds, values, sims, gamma, goals=()):
     """Use pair variables for mean within-set similarity; no duplicate assignments."""
     from scipy.optimize import Bounds, LinearConstraint, milp
     from scipy.sparse import coo_matrix
@@ -57,13 +57,39 @@ def optimize(edges, required, counts, bounds, values, sims, gamma):
             add([j for i in possible for j in by_photo.get(i, [])], 0, high)
 
     k = sum(counts)
+    # One continuous coverage variable per goal, bounded by selected hits and target.
+    # Integral photo assignments make its optimum integral. Avoidance costs each hit.
+    for ids, target, weight in goals:
+        indices = [j for i in ids for j in by_photo.get(i, [])]
+        if not indices:
+            continue
+        if weight < 0:
+            for idx in indices:
+                objective[idx] -= weight
+        else:
+            variable = len(objective)
+            objective.append(-weight * target)
+            add(indices, 0, np.inf, variable)
+            vv[-1] = -float(target)
     if gamma and k > 1:
+        incident = {i: [] for i in by_photo}
         for i, j in combinations(by_photo, 2):
             pair = len(objective)
+            incident[i].append(pair)
+            incident[j].append(pair)
             objective.append(-2 * gamma * float(sims[i,j]) / (k-1))
             add(by_photo[i], 0, np.inf, pair)
             add(by_photo[j], 0, np.inf, pair)
             add(by_photo[i]+by_photo[j], -np.inf, 1, pair)
+        # A selected photo belongs to exactly k-1 selected pairs. These equalities
+        # tighten the LP relaxation without changing any feasible integer solution.
+        for i, pairs in incident.items():
+            row = len(lower)
+            for idx in by_photo[i]:
+                rr.append(row)
+                cc.append(idx)
+                vv.append(1 - k)
+            add(pairs, 0, 0)
     matrix = coo_matrix((vv, (rr,cc)), shape=(len(lower),len(objective))).tocsc()
     # Continuous pair variables are exact once the assignments are integral.
     integer = np.zeros(len(objective))

@@ -80,6 +80,9 @@ def _focus(ids, terms, similarity, preferred):
     for i, j in combinations(range(9), 2):
         common = terms[i] & terms[j]
         for word in sorted(common):
+            if word not in preferred and (word in {"一张", "一个", "画面", "照片", "背景", "前景", "一名"}
+                                          or re.search("[的了和着在有是与]", word)):
+                continue
             if counts[word] > 4 and word not in preferred:
                 continue
             context = (terms[i] | terms[j]) - common
@@ -88,6 +91,21 @@ def _focus(ids, terms, similarity, preferred):
             score += 0.8 * (word in preferred) + 0.12 * (" " in word)
             choices.append((score, {"term": word, "evidence": [ids[i], ids[j]]}))
     return max(choices, key=lambda item: item[0])[1] if choices else None
+
+
+def _visual_affinity(records):
+    """Use existing attributes only for layout, never as copywriting evidence."""
+    features = []
+    for row in records:
+        attrs = (row.get("attributes") or {}) if isinstance(row, dict) else {}
+        tags = set()
+        for field in ("dominant_colors", "shot_type", "visual_elements", "composition"):
+            values = attrs.get(field)
+            for value in values if isinstance(values, list) else [values]:
+                if value and value != "unknown":
+                    tags.add((field, value))
+        features.append(tags)
+    return _words(features)
 
 
 def _local_copy(order, focus):
@@ -107,7 +125,7 @@ def _local_copy(order, focus):
     return {"caption": line, "evidence": pair, "positions": positions}
 
 
-def make_moment(state, *, encoder=clip_similarity, writer=None):
+def make_moment(state, *, encoder=clip_similarity, writer=None, keep_order=False):
     """Return one post. A writer can be injected by the Agent after ordering."""
     ids = state["selected_images"]
     if not isinstance(ids, list) or len(ids) != 9:
@@ -137,7 +155,8 @@ def make_moment(state, *, encoder=clip_similarity, writer=None):
             focus["label"] = term
         for key in keys:
             cues[key]["echo"] = [*cues[key].get("echo", []), focus["term"]]
-    layout = plan_moment(ids, similarity, observations=cues)
+    layout_scores = similarity + 0.1 * _visual_affinity([records[k] for k in ids])
+    layout = plan_moment(ids, layout_scores, observations=cues, keep_order=keep_order)
     order = layout["order"]
     draft = choose_draft(order, state.get("drafts", []), cues)
     source = "draft"

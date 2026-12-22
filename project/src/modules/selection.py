@@ -191,7 +191,7 @@ def _choose(rows: list[dict], query: str, count: int, required: set[str],
             "constraints_satisfied": True, "seed": seed if mode == "random" else None}
 
 
-def select_photos(rows: Iterable[dict] | None = None, *, assessments=None, request=None,
+def select_photos(rows: Iterable[dict] | None = None, *, assessments=None, request=None, progress=None,
                   reasoning_mode="local", query: str = "", count: int = 4,
                   required_ids: Iterable[str] = (), excluded_terms: Iterable[str] = (),
                   weights: tuple[float, float, float] = (0.5, 0.3, 0.2),
@@ -209,7 +209,7 @@ def select_photos(rows: Iterable[dict] | None = None, *, assessments=None, reque
         from src.modules.local_selection import LocalSelection
         if query or count != 4 or required_ids or excluded_terms or weights != (0.5,0.3,0.2) or seed != 42:
             raise ValueError("V2 选片参数请统一写入 request")
-        return LocalSelection(rows, request, reasoning_mode=reasoning_mode).run()
+        return LocalSelection(rows, request, reasoning_mode=reasoning_mode, progress=progress).run()
     if len(weights) != 3 or any(value < 0 for value in weights):
         raise ValueError("weights 必须是三个非负数（质量、主题匹配、多样性惩罚）")
     return _choose(list(rows), query, count, set(map(str, required_ids)),

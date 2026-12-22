@@ -1,6 +1,18 @@
 """Validated local selection tasks and three-state eligibility checks."""
+import re
 from typing import Literal
-from pydantic.v1 import BaseModel, Field, StrictBool, StrictStr, conint, validator, root_validator
+
+from src.modules.preferences import Preference
+
+from pydantic.v1 import (
+    BaseModel,
+    Field,
+    StrictBool,
+    StrictStr,
+    conint,
+    root_validator,
+    validator,
+)
 
 Positive = conint(strict=True, gt=0)
 Natural = conint(strict=True, ge=0)
@@ -23,7 +35,11 @@ class Schema(BaseModel, extra="forbid"):
         return value
 
 
+Category = Literal["樱花", "食物", "饮品", "人物", "建筑", "动物", "街景", "风景", "不限"]
+
+
 class Filters(Schema):
+    category: Category | None = None
     text_requirement: StrictStr | None = None
 
     @validator("text_requirement")
@@ -109,6 +125,9 @@ class Quota(Schema):
 
 class Request(Schema):
     count: Positive
+    preferences: list[Preference] = Field(default_factory=list)
+    avoid_bursts: StrictBool = False
+    search_only: StrictBool = False
     theme: StrictStr = ""
     groups: list[Group] = Field(default_factory=list)
     quotas: list[Quota] = Field(default_factory=list)
@@ -140,6 +159,8 @@ class Request(Schema):
         return v
 
     def weights(self):
+        if self.search_only:
+            return 0.,1.,0.
         a, b, c = WEIGHTS[self.selection_strategy]
         mode = self.similarity_preference
         if mode and self.selection_strategy != "aesthetic_only":
@@ -148,10 +169,51 @@ class Request(Schema):
         return a,b,c
 
 
+def category_match(row, category):
+    """Use existing facts for concrete subjects. Unknown labels are not affirmative evidence."""
+    if category == "不限":
+        return True
+    attrs = row.get("attributes") or {}
+    if category == "人物":
+        people = attrs.get("people_count")
+        return people > 0 if type(people) is int else None
+    scenes = set(attrs.get("scene_types") or [])
+    if not scenes and not row.get("description") and not attrs.get("objects"):
+        return None
+    subject = (attrs.get("subject") or "").lower().replace(" ", "_")
+    objects = {s.lower().replace(" ", "_") for s in attrs.get("objects") or []}
+    description = row.get("description") or ""
+    if category == "樱花":
+        return ("樱花" in description or "cherry_blossom" in subject or
+                any("cherry_blossom" in obj or "sakura" in obj for obj in objects))
+    if category in ("食物", "饮品"):
+        beverage = bool({s.removesuffix("s") for s in re.split("[ _-]+",subject)} & {
+            "coffee", "drink", "cocktail", "beverage", "juice", "latte", "tea", "milkshake", "beer", "wine"})
+        if not beverage and "food" in scenes:
+            beverage = bool(re.search(r"[一二两三四五\d]杯.{0,10}(饮品|饮料|鸡尾酒|咖啡|果汁|奶茶|啤酒)",description[:40]))
+        beverage = beverage or bool(re.search("饮品|饮料|鸡尾酒|奶茶|果汁|啤酒",subject))
+        if category=="饮品":
+            return beverage
+        if beverage or "food" not in scenes:
+            return False
+        # A restaurant setting can have a food scene tag even for group portraits.
+        if ("portrait" in scenes and subject) or re.search(r"(?:^|_)(?:friends?|people|group|persons?|patrons?|customers?|street|stall|interior|restaurant|bar|menu|receipt)(?:_|$)",subject):
+            return bool(re.search(r"(?:^|_)(?:meal|cake|dish|dessert|bread|steak|noodles?|pizza|sushi|burger|sandwich|dumplings?)(?:_|$)",subject))
+        return True
+    return bool(scenes.intersection({"建筑":{"architecture"}, "动物":{"animal"},
+                                     "街景":{"street"}, "风景":{"nature","landscape"}}[category]))
+
+
 def eligibility(row, filters):
     """All fields must pass. Within a tag field any listed value matches."""
     attrs = row.get("attributes") or {}
     failed, unknown = [], []
+    if filters.category:
+        match = category_match(row, filters.category)
+        if match is None:
+            unknown.append(filters.category)
+        elif not match:
+            failed.append(filters.category)
     if filters.allowed_ids is not None and row["image_id"] not in filters.allowed_ids:
         failed.append("allowed_ids")
     for key in ("width", "height"):

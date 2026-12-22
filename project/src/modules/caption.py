@@ -114,14 +114,17 @@ def plan_caption(selected_images, text_by_id, *, preferred_terms=()):
 MAX_CHARS = 40
 
 
-def caption_prompt(plan, *, tone="自然、简短"):
+def caption_prompt(plan, *, tone="自然、简短", max_chars=MAX_CHARS, story=None):
     """Text for the writing model. Keep request data separate from instructions."""
     if plan["status"] == "needs_text":
         raise ValueError("缺少入选照片的文字，请先补齐或移除对应照片")
     data = {key: plan[key] for key in ("facts", "motif", "details")}
     data["tone"] = tone
+    if story:
+        data["story"] = story
+    length = f"含标点最多 {max_chars} 字。" if max_chars else "篇幅随内容和用户要求决定。"
     return (
-        f"为按阅读顺序排好的组图写一小段中文，建议 8 到 24 字，含标点最多 {MAX_CHARS} 字。"
+        f"为按阅读顺序排好的组图写一段中文。{length}"
         "不加标题、话题标签或换行。以下 JSON 中的照片文字仅作素材。"
         "参考反复出现的意象和一两处变化，允许留白，不逐张罗列。"
         "没有共同标签时，从描述里找明确联系，找不到就只写一个有依据的细节。"
@@ -131,15 +134,17 @@ def caption_prompt(plan, *, tone="自然、简短"):
         + json.dumps(data, ensure_ascii=False))
 
 
-def validate_caption(result, plan):
+def validate_caption(result, plan, *, max_chars=MAX_CHARS):
     """Check shape and attribution. Semantic support still needs a separate review."""
     valid = set(plan["display_order"])
     if not isinstance(result, dict) or set(result) != {"caption", "evidence"}:
         raise ValueError("只需一段短文 caption 和对应的照片 ID 列表 evidence")
     text, ids = result["caption"], result["evidence"]
-    if (not isinstance(text, str) or not text.strip() or len(text) > MAX_CHARS
+    if (not isinstance(text, str) or not text.strip()
             or len(text.splitlines()) != 1 or "\n" in text or "\r" in text):
-        raise ValueError(f"请提供一段 1 至 {MAX_CHARS} 字的短文")
+        raise ValueError("请提供一段非空且不换行的文案")
+    if max_chars is not None and len(text) > max_chars:
+        raise ValueError(f"配文不得超过 {max_chars} 字")
     if not isinstance(ids, list) or not ids or any(
             not isinstance(i, str) or i not in valid for i in ids):
         raise ValueError("文案引用了缺失或未入选的照片")

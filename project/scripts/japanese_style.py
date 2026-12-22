@@ -5,6 +5,7 @@ import math
 import hashlib
 from pathlib import Path
 from PIL import Image, ImageOps, ImageDraw
+from src import ROOT
 from src.assess import EXTENSIONS
 from src.modules.assessment import assess_photos, write_json
 from src.modules.selection import _text_vector, _image_vector
@@ -32,7 +33,7 @@ def main():
     out.mkdir(exist_ok=True)
     print("pool",len(rows),"local only",[r["image_path"] for r in rows if r["status"]!="ok"],flush=True)
     write_json(out/"album.json",rows)
-    task=json.loads(Path("examples/groups.json").read_text(encoding="utf-8-sig"))
+    task=json.loads((ROOT / "docs" / "examples" / "groups.json").read_text(encoding="utf-8-sig"))
     name="日系清新摄影"
     desc="柔和自然光、清淡色彩、通透且有日常生活感的照片"
     query = _text_vector(name+"，"+desc)

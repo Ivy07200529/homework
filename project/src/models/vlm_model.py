@@ -187,7 +187,10 @@ def analyze(image: Image.Image, config: VisionConfig) -> dict:
             404: "检查 API 地址与模型名",
             429: "检查余额、配额或请求频率",
         }.get(response.status_code, "请检查服务状态后重试")
-        raise VisionError(f"HTTP {response.status_code}，{hint}")
+        error = VisionError(f"HTTP {response.status_code}，{hint}")
+        delay = str(response.headers.get("Retry-After", ""))
+        error.retry_after = min(int(delay), 300) if delay.isdecimal() else 0
+        raise error
     try:
         return _parse(response.json())
     except (ValueError, KeyError, TypeError, AttributeError):

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="token" content="__TOKEN__" />
+    <title>PhotoCurator · 智能选片</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <div class="brand">
+          <svg viewBox="0 0 40 40" width="37" height="37" aria-hidden="true">
+            <g fill="#f25b34">
+              <path id="blade" d="M18 2Q26 1 32 7L19 7 12 19 7 10Q11 4 18 2" />
+              <use href="#blade" transform="rotate(60 20 20)" />
+              <use href="#blade" transform="rotate(120 20 20)" />
+              <use href="#blade" transform="rotate(180 20 20)" />
+              <use href="#blade" transform="rotate(240 20 20)" />
+              <use href="#blade" transform="rotate(300 20 20)" />
+            </g></svg
+          >PhotoCurator
+        </div>
+        <nav>
+          <button data-tab="work" class="active">选片工作台</button><button data-tab="album">相册</button
+          ><button data-tab="history">历史记录</button>
+        </nav>
+        <div class="push"></div>
+        <button id="mode" title="切换处理模式"><i></i>本地模式</button>
+        <button class="strong" id="import"><b data-icon="plus"></b>导入照片</button
+        ><input hidden id="files" type="file" multiple accept="image/jpeg,image/png,image/webp" />
+      </div>
+    </header>
+    <main>
+      <div class="toolbar">
+        <div class="selectWrap">
+          <b data-icon="album"></b
+          ><select id="album" aria-label="切换相册"></select
+          ><b data-icon="down"></b>
+        </div>
+        <span id="count"></span
+        ><button id="refresh" class="icon" title="更新本地索引" aria-label="更新本地索引">
+          <b data-icon="refresh"></b>
+        </button>
+        <div class="push"></div>
+        <button id="undo" class="plain"><b data-icon="undo"></b>撤销</button
+        ><button id="export" class="dark"><b data-icon="download"></b>导出成品</button>
+      </div>
+      <div id="work">
+        <section class="gallery">
+          <div class="line">
+            <h1>精选照片</h1>
+            <span class="counter" id="chosen"></span>
+            <div class="push"></div>
+            <button class="plain" id="scores">
+              <b data-icon="star"></b>审美分<span class="switch"></span>
+            </button>
+            <div class="divider"></div>
+            <button id="gridBtn" class="icon selected" title="网格视图" aria-label="网格视图">
+              <b data-icon="grid"></b></button
+            ><button id="listBtn" class="icon" title="列表视图" aria-label="列表视图">
+              <b data-icon="list"></b>
+            </button>
+            <button
+              id="momentsBtn"
+              class="plain"
+              aria-pressed="false"
+              aria-controls="moments"
+              title="朋友圈预览"
+            >
+              朋友圈预览
+            </button>
+          </div>
+          <div id="photos" class="grid"></div>
+          <section id="moments" class="moments" aria-label="朋友圈预览" hidden></section>
+          <div id="galleryHint" class="hint">
+            <b data-icon="move"></b>拖动照片交换位置，点击查看大图与选片理由
+          </div>
+        </section>
+        <aside>
+          <section class="assistant card">
+            <div class="line">
+              <span class="spark" data-icon="spark"></span>
+              <h2>选片助手</h2>
+              <div class="push"></div>
+              <button class="icon" id="reset" title="新任务" aria-label="新任务">
+                <b data-icon="edit"></b>
+              </button>
+            </div>
+            <div id="dialogue" aria-label="对话与运行记录"></div>
+            <div id="notice" role="status" hidden></div>
+            <div class="entry">
+              <textarea
+                id="query"
+                rows="3"
+                maxlength="3000"
+                aria-label="选片要求"
+                placeholder="描述想要的照片，或继续调整…"
+              ></textarea>
+              <div class="line">
+                <button id="configure" class="plain"><b data-icon="plus"></b>添加条件</button
+                ><button id="preview" class="plain"><b data-icon="eye"></b>预览计划</button>
+                <div class="push"></div>
+                <button id="send" aria-label="发送" title="发送"><b data-icon="up"></b></button>
+              </div>
+            </div>
+            <div id="suggestions"></div>
+          </section>
+          <section class="card copy">
+            <div class="line">
+              <b data-icon="quote"></b>
+              <h2>配文</h2>
+              <div class="push"></div>
+              <button id="copy" class="icon" title="复制配文" aria-label="复制配文">
+                <b data-icon="copy"></b>
+              </button>
+            </div>
+            <p id="caption"></p>
+            <div class="line">
+              <small id="source"></small>
+              <div class="push"></div>
+              <button id="rewrite" class="plain"><b data-icon="refresh"></b>换一版</button>
+            </div>
+          </section>
+        </aside>
+      </div>
+      <section id="other" hidden></section>
+    </main>
+    <dialog id="modal">
+      <div class="line">
+        <h2 id="modalTitle"></h2>
+        <div class="push"></div>
+        <button id="close" class="icon" aria-label="关闭"><b data-icon="close"></b></button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

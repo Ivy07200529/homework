@@ -13,9 +13,9 @@ PROMPT = (
 )
 
 
-def inspect_images(items, stats):
+def inspect_images(items, stats, *, prompt=PROMPT):
     config = VisionConfig.read()
-    cache = ROOT / ".local/cache/selection_vision" / digest([config.base_url, config.model, PROMPT, SCHEMA])
+    cache = ROOT / ".local/cache/selection_vision" / digest([config.base_url, config.model, prompt, SCHEMA])
     stats.update(vision_model=config.model, vision_seconds=0., vision_cache_hits=0, vision_images=0)
     queue = []
     for item in items:
@@ -39,7 +39,7 @@ def inspect_images(items, stats):
             images.append(_image_url(ImageOps.exif_transpose(im).convert("RGB")))
     print("视觉复核:", [item["image_path"] for item,_ in queue], flush=True)
     stats["vision_images"] = len(images)
-    answers = ask(config, config.model, records, stats, images=images, prompt=PROMPT)
+    answers = ask(config, config.model, records, stats, images=images, prompt=prompt)
     for i,(item,path) in enumerate(queue):
         v = answers[str(i)]
         write_json(path,dict(id=path.stem,status=v.status,reason=v.reason))
@@ -63,6 +63,8 @@ def fuse(task, rel):
             if (item["provisional"] or rank <= 2*group.count) and status != "pass":
                 candidates.append(item)
     if task.provisional and candidates:
+        if task.progress:
+            task.progress(f"定向风格复核 · {min(len(candidates),6)} 项")
         inspect_images(sorted(candidates,key=lambda x:(not x["provisional"],x["rank"]))[:6], task.usage)
     for edge,item in scores.items():
         # Uncertain evidence contributes no adjustment. A direct verdict replaces its text proxy.
