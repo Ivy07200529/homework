@@ -1,0 +1,18 @@
+[
+  {"id":"N1","album":"nanjin","query":"帮我从这次南京出行的照片里选4张最有春天和赏花氛围的照片，尽量不要选截图和票据，只选片。","count":4,"kind":"normal"},
+  {"id":"N2","album":"nanjin","query":"选6张记录这次旅行的照片，至少1张有人，至少1张城市或建筑，至少1张自然风景，尽量不要选重复画面。","count":6,"kind":"normal"},
+  {"id":"N3","album":"nanjin","query":"选4张评分最高的照片，不配文。","count":4,"kind":"quality"},
+  {"id":"NF","album":"nanjin","query":"帮我选8张樱花照片，其中至少4张要有人物，尽量不要重复。","count":8,"kind":"failure","expected_failure":true},
+  {"id":"B1","album":"band","query":"选4张最能体现现场演出氛围的照片，舞台灯光和乐队照片都可以，尽量不要选截图。","count":4,"kind":"normal"},
+  {"id":"B2","album":"band","query":"选5张演出照片，至少2张有人或乐手，至少1张舞台全景，连拍照片尽量只留一张。","count":5,"kind":"normal"},
+  {"id":"B3","album":"band","query":"选3张最好看的乐队照片，优先清晰、主体明确的画面。","count":3,"kind":"quality"},
+  {"id":"BF","album":"band","query":"选8张现场演出照片，其中至少4张是舞台全景，至少4张是人物特写，并且不要重复构图。","count":8,"kind":"failure","expected_failure":true},
+  {"id":"T1","album":"tonglu","query":"选5张最能体现桐庐山水风景的照片，尽量少选构图重复的远景。","count":5,"kind":"normal"},
+  {"id":"T2","album":"tonglu","query":"选6张旅行记录，至少2张自然风景，至少1张人物合照，至少1张建筑或村落。","count":6,"kind":"normal"},
+  {"id":"T3","album":"tonglu","query":"选4张评分最高的照片，不配文。","count":4,"kind":"quality"},
+  {"id":"TF","album":"tonglu","query":"选8张山水照片，其中至少4张要有人物合照，且至少4张要是建筑或村落。","count":8,"kind":"failure","expected_failure":true},
+  {"id":"D1","album":"daily","query":"选4张适合发朋友圈的日常照片，食物、宠物和人物都可以，尽量让内容有变化。","count":4,"kind":"normal"},
+  {"id":"D2","album":"daily","query":"选3张食物照片，优先选择食物是主体的照片，不要聊天截图。","count":3,"kind":"normal"},
+  {"id":"D3","album":"daily","query":"选2张人物照片，尽量不要选择构图重复的自拍或肖像。","count":2,"kind":"normal"},
+  {"id":"DF","album":"daily","query":"从daily相册中选10张饮品照片，并且全部是横图。","count":10,"kind":"failure","expected_failure":true}
+]
