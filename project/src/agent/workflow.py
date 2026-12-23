@@ -213,7 +213,10 @@ def plan(s):
                 + "用户补充："
                 + query
             )
-    job = resume_job(query, failed, previous)
+    explicit_recovery = bool(
+        re.search(r"上次|之前|刚才|缺(?:的|少)?|无法确认|不够|补齐|补足|重新执行|重试|重跑", query)
+    )
+    job = resume_job(query, failed, previous) if explicit_recovery else None
     if (
         job
         and not failed

@@ -680,3 +680,8 @@ class AgentTests(unittest.TestCase):
 
             best = max(value(ids) for ids in combinations(range(7), 3) if 0 in ids)
             self.assertAlmostEqual(value([i for i, _ in chosen]), best)
+
+    def test_new_request_with_remaining_free_slots_is_not_recovery(self):
+        query = "选9张，包含3张单人的环境人像，三张四人合照，剩下三张随便选一些不同的内容"
+        result = self.turn(query, fresh=True)
+        self.assertNotEqual(result["message"], "没有可以恢复的任务，请描述原来的选片要求。")
