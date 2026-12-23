@@ -2,6 +2,7 @@
 /models/
 /outputs/
 /photos/
+/photos.zip
 /.env
 __pycache__/
 *.pyc
