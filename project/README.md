@@ -1,6 +1,6 @@
 # PhotoCurator
 
-[V4 实验设计与量化结果](docs/evaluate/README.md) · [需求解析提示词与修改说明](docs/evaluate/prompts.md)
+**[课程报告](report.md)** · [成果图集](results/figures/) · [项目计划书](proposal.md) · [数据说明](data.md) · [AI 使用声明](ai-usage.md) · [源码](src/)
 
 用自然语言从本地相册选片、安排顺序、生成配文并导出。网页与命令行共用 LangGraph 工作流，支持多轮换图、锁图和微信朋友圈样式预览。
 
@@ -18,5 +18,13 @@ python -m src.web
 ```
 
 在运行项目的电脑上打开 `http://127.0.0.1:8765/`。网页默认本地模式。
+
+## 评估复现
+
+报告采用 V4 实验结果。按[安装与部署](docs/SETUP.md)配置 AI4Img 环境、模型和 API，启动网页并开启在线模式。导入相册后，按[16 条任务输入](docs/evaluate/tasks.json)为每项任务新建会话，输入对应的 `query`。选片器默认随机种子为 42。网页会显示入选照片和理由，无法满足要求时会提示缺口。
+
+原始相册仅供组内使用。换用自己的照片可以体验流程，选片结果会随相册内容变化。原实验的 12 个常规任务共输出 50 张照片，完成 11 项，平均每项耗时 39.96 秒，计时受并发和缓存影响。基线、人工评分标准及逐题结果见[评估说明](docs/evaluate/README.md)。
+
+[早期实验 CSV](results/results.csv) 保留了三个相册的 18 条记录，比较随机选片、AP 排序与智能体选片。报告中的 V4 对比使用四个相册，基线为 AP 排序与 CLIP 排序。
 
 `src/agent/` 存放工作流，`src/web/` 存放网页，`src/models/` 和 `src/modules/` 提供模型适配与算法，`tests/` 存放回归测试。历史方案和阶段报告收在 `docs/archive/`，机器可读的选片输入在 `docs/examples/`。照片、模型权重、缓存与运行产物保存在本地。
