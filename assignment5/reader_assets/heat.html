@@ -1,0 +1,117 @@
+<div id="derma-reading-cn">
+  <style>
+    #derma-reading-cn { display:grid; gap:14px; min-width:0; color:var(--foreground); container-type:inline-size; }
+    #derma-reading-cn .derma-select { max-width:min(100%, 340px); }
+    #derma-reading-cn .derma-panes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:clamp(6px,2cqw,16px); }
+    #derma-reading-cn figure { min-width:0; display:grid; align-content:start; gap:6px; margin:0; text-align:center; }
+    #derma-reading-cn .derma-picture { display:block; width:100%; aspect-ratio:1; position:relative; overflow:hidden; border-radius:6px; }
+    #derma-reading-cn .derma-picture canvas { width:100%; height:100%; display:block; image-rendering:pixelated; }
+    #derma-reading-cn .derma-picture svg { position:absolute; inset:0; width:100%; height:100%; mix-blend-mode:difference; pointer-events:none; }
+    #derma-reading-cn .derma-picture rect { stroke:var(--primary-foreground); stroke-width:2; vector-effect:non-scaling-stroke; fill:none; }
+    #derma-reading-cn .derma-legend { display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap; }
+    #derma-reading-cn .derma-legend canvas { width:clamp(70px,23cqw,164px); height:9px; border-radius:2px; }
+    #derma-reading-cn .derma-flex { display:flex; align-items:center; justify-content:space-between; gap:6px 18px; flex-wrap:wrap; }
+    #derma-reading-cn .derma-slider { display:grid; gap:2px; }
+    #derma-reading-cn .derma-sub { font-size:12px; line-height:1.5; }
+    #derma-reading-cn figcaption { line-height:1.5; text-wrap:balance; }
+    #derma-reading-cn .derma-result { font-weight:500; }
+    @container (max-width:490px) {
+      #derma-reading-cn .derma-long { display:none; }
+      #derma-reading-cn figcaption { font-size:12px; }
+      #derma-reading-cn .derma-select { max-width:100%; }
+    }
+  </style>
+  <div class="derma-select">
+    <label class="form-label" for="derma-index">测试图像</label>
+    <select id="derma-index" class="form-select">__OPTIONS__</select>
+  </div>
+  <div class="derma-panes" aria-live="polite">
+    <figure>
+      <h3>原图</h3>
+      <div class="derma-picture"><canvas width="28" height="28" id="derma-original" role="img" aria-label="皮肤镜原图"></canvas></div>
+      <figcaption><div class="derma-result" id="derma-true"></div><span class="derma-sub text-muted" id="derma-truth"></span></figcaption>
+    </figure>
+    <figure>
+      <h3>CNN<span class="derma-long"> · Grad-CAM</span></h3>
+      <div class="derma-picture"><canvas width="28" height="28" id="derma-cnn" role="img" aria-label="CNN 对预测类别的正向响应"></canvas><svg id="derma-cnn-box" viewBox="0 0 70 70" aria-hidden="true"></svg></div>
+      <figcaption><div class="derma-result tabular-nums" id="derma-cnn-value"></div><span class="derma-sub text-muted" id="derma-cnn-peak"></span></figcaption>
+    </figure>
+    <figure>
+      <h3>ViT<span class="derma-long"> · Rollout</span></h3>
+      <div class="derma-picture"><canvas width="28" height="28" id="derma-vit" role="img" aria-label="ViT 各图块到分类标记的注意力路径"></canvas><svg id="derma-vit-box" viewBox="0 0 70 70" aria-hidden="true"></svg></div>
+      <figcaption><div class="derma-result tabular-nums" id="derma-vit-value"></div><span class="derma-sub text-muted" id="derma-vit-peak"></span></figcaption>
+    </figure>
+  </div>
+  <div class="derma-legend text-small">
+    <span>图内较弱</span><canvas id="derma-palette" width="256" height="1" aria-hidden="true"></canvas><span>图内较强</span>
+  </div>
+  <div class="derma-slider">
+    <div class="derma-flex">
+      <label class="form-label" for="derma-blend">热图叠加强度　<output id="derma-strength" class="tabular-nums">40%</output></label>
+      <span class="text-small text-muted">0% 原图　·　100% 纯热图</span>
+    </div>
+    <input class="form-range" id="derma-blend" type="range" min="0" max="100" step="1" value="40">
+  </div>
+  <div class="derma-flex">
+    <label class="form-check">
+      <input type="checkbox" class="form-check-input" id="derma-top">
+      <span class="form-check-label">框出各自最亮的 5 格</span>
+    </label>
+    <span class="tabular-nums text-small" id="derma-overlap" aria-live="polite"></span>
+  </div>
+</div>
+<script>
+(() => {
+  const root = document.getElementById('derma-reading-cn');
+  const el = s => root.querySelector('#derma-' + s);
+  const data = __CASES__;
+  const names = {akiec:'光化性角化病',vasc:'血管性病变',bcc:'基底细胞癌', bkl:'良性角化病', df:'皮肤纤维瘤', mel:'黑色素瘤', nv:'黑色素细胞痣'};
+  const choice = el('index'), slider = el('blend'), boxes = el('top');
+  function put(canvas, w, h, pixels) {
+    const ctx = canvas.getContext('2d');
+    const frame = ctx.createImageData(w, h);
+    for (let i=0;i<w*h;i++) {
+      for (let k=0;k<3;k++) frame.data[4*i+k] = pixels[i*3+k];
+      frame.data[4*i+3]=255;
+    }
+    ctx.putImageData(frame,0,0);
+  }
+  put(el('palette'),256,1,data.colors.flat());
+  const current = () => data.cases.find(c=>c.index===Number(choice.value)) || data.cases[0];
+  function blend() {
+    const c=current(), alpha=Number(slider.value)/100;
+    el('strength').textContent = slider.value + '%';
+    for (const tag of ['cnn','vit']) {
+      const heat = c[tag].heat;
+      const pixels = c.im.map((v,i)=>v*(1-alpha)+alpha*data.colors[heat[Math.floor(i/3)]][i%3]);
+      put(el(tag),28,28,pixels);
+    }
+  }
+  function draw() {
+    const c=current();
+    put(el('original'),28,28,c.im);
+    el('true').textContent=names[c.truth];
+    el('truth').textContent='真值 ' + c.truth;
+    el('overlap').textContent='最亮的 5 格中，重合 ' + c.top5_overlap + ' 格';
+    for (const tag of ['cnn','vit']) {
+      const r=c[tag], svg=el(tag+'-box'), rc=r.peak_rc;
+      el(tag+'-value').textContent=names[r.pred]+' '+(r.confidence*100).toFixed(1)+'%';
+      el(tag+'-peak').textContent='峰值 '+rc[0]+' 行 '+rc[1]+' 列';
+      el(tag).setAttribute('aria-label',tag.toUpperCase()+' 预测'+names[r.pred]+'，最亮格在第'+rc[0]+'行第'+rc[1]+'列');
+      svg.replaceChildren();
+      if (boxes.checked) for (const index of r.top) {
+        const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
+        rect.setAttribute('x',String(index%7*10+.52));
+        rect.setAttribute('y',String(Math.floor(index/7)*10+.52));
+        rect.setAttribute('width','8.96'); rect.setAttribute('height','8.96');
+        svg.append(rect);
+      }
+    }
+    blend();
+  }
+  choice.addEventListener('change',draw);
+  slider.addEventListener('input',blend);
+  boxes.addEventListener('change',draw);
+  draw();
+})();
+</script>

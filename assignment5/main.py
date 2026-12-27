@@ -54,6 +54,8 @@ def main():
     compare_models(metrics)
     run_probe(path, args.device)
     refresh_report(metrics, cases, path, args.update_report)
+    from reader import build_reader
+    build_reader(output, full=args.update_report)
     print("Results:", output)
 
 

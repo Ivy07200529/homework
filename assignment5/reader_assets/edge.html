@@ -1,0 +1,83 @@
+<div id="edge-local-1030" class="tabular-nums">
+  <style>
+    #edge-local-1030 {display:grid;gap:14px;container-type:inline-size;color:var(--foreground)}
+    #edge-local-1030 .edge-group {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(8px,3cqw,28px)}
+    #edge-local-1030 .edge-pane {display:grid;gap:6px;align-content:start;text-align:center;min-width:0}
+    #edge-local-1030 .edge-pixels {position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--background);font-size:clamp(12px,3.2cqw,20px);width:100%;aspect-ratio:1}
+    #edge-local-1030 .edge-pixel {display:grid;place-items:center;margin:1px;border-radius:3px;color:var(--foreground)}
+    #edge-local-1030 .edge-window {position:absolute;top:0;left:0;width:66.6666667%;height:33.3333333%;border-radius:5px;box-shadow:inset 0 0 0 2.5px var(--viz-series-2);pointer-events:none}
+    #edge-local-1030 .edge-value {font-size:clamp(11px,2.65cqw,21px);font-weight:500;line-height:1.1}
+    #edge-local-1030 .edge-meta {font-size:12px;color:var(--muted-foreground);display:flex;justify-content:center;flex-wrap:wrap;gap:0 12px}
+    #edge-local-1030 .edge-meta span {white-space:nowrap}
+    #edge-local-1030 .edge-label {display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;align-items:center}
+    #edge-local-1030 .edge-marks {display:flex;align-items:center;justify-content:space-between;gap:8px}
+    #edge-local-1030 .edge-status {font-size:clamp(12px,2.5cqw,14px)}
+    #edge-local-1030 .edge-controls {display:grid;gap:4px}
+    #edge-local-1030 h3 {font-size:clamp(13px,2.8cqw,16px)}
+  </style>
+  <div class="edge-label"><h3>水平差分 · 右格减左格</h3></div>
+  <div class="edge-group" id="edge-panels"></div>
+  <div class="edge-controls">
+    <div class="edge-label">
+      <label for="edge-index" class="form-label">卷积核位置</label>
+      <output id="edge-coord" for="edge-index" aria-live="polite"></output>
+    </div>
+    <input class="form-range" id="edge-index" type="range" min="1" max="6" step="1" value="1">
+    <div class="edge-marks text-muted text-small"><span>左上</span><span>右下</span></div>
+  </div>
+</div>
+<script>
+(() => {
+  const root=document.getElementById('edge-local-1030');
+  const data=[
+    ['原图 X',[2,1,1,1,1,1,1,1,1]],
+    ['重建 A',[1,2,1,1,1,1,1,1,1]],
+    ['重建 B',[2,1.5,1.5,1.5,1.5,.5,.5,.5,.5]]
+  ];
+  const slider=root.querySelector('#edge-index');
+  const coord=root.querySelector('#edge-coord');
+  const holder=root.querySelector('#edge-panels');
+  function add(parent,tag,style,text){
+    const el=document.createElement(tag);
+    el.className=style;
+    if(text!==undefined)el.textContent=text;
+    parent.append(el);
+    return el;
+  }
+  const panels=data.map(([name,values])=>{
+    const section=add(holder,'section','edge-pane');
+    add(section,'h3','',name);
+    const meta=add(section,'div','edge-meta');
+    const sum=values.reduce((a,b)=>a+b,0);
+    const err=values.reduce((a,b,i)=>a+(b-data[0][1][i])**2,0);
+    add(meta,'span','','总和 '+sum);
+    add(meta,'span','',err?'MSE '+err+'/9':'MSE 0');
+    const pixels=add(section,'div','edge-pixels');
+    values.forEach((v,i)=>{
+      const cell=add(pixels,'div','edge-pixel',String(v));
+      const tint=6+(v-.5)*22;
+      cell.style.background='color-mix(in srgb, var(--viz-series-1) '+tint+'%,var(--background))';
+      if(v===2)cell.style.fontWeight='700';
+    });
+    const frame=add(pixels,'div','edge-window');
+    frame.setAttribute('aria-hidden','true');
+    const val=add(section,'div','edge-value');
+    const sense=add(section,'div','edge-status');
+    return {values,frame,val,sense};
+  });
+  function draw(n){
+    const pos=n-1, row=Math.floor(pos/2), col=pos%2, k=row*3+col;
+    slider.value=String(n);
+    coord.textContent=n+' / 6　 第 '+(row+1)+' 行 · 第 '+(col+1)+'、'+(col+2)+' 列';
+    slider.setAttribute('aria-valuetext',coord.textContent);
+    for(const panel of panels){
+      panel.frame.style.transform='translate('+(50*col)+'%,'+(100*row)+'%)';
+      const d=panel.values[k+1]-panel.values[k];
+      panel.val.textContent=panel.values[k+1]+' − '+panel.values[k]+' = '+(d>0?'+':d<0?'−':'')+Math.abs(d);
+      panel.sense.textContent=d>0?'向右变亮':d<0?'向右变暗':'两格相同';
+    }
+  }
+  slider.addEventListener('input',()=>draw(Number(slider.value)));
+  draw(1);
+})();
+</script>

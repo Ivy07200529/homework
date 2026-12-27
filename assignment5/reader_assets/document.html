@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>BME1322 · 从卷积到注意力 | 皮肤镜七分类与归因</title>
+<style>
+:root{--background:#fff;--foreground:#193449;--primary-foreground:#fff;--muted-foreground:#526b78;--viz-series-1:#148380;--viz-series-2:#cf6419;--teal:#006966;--line:#d6e4e4;--pale:#edf6f5;--paper:#f5f8f8;color-scheme:light}
+*{box-sizing:border-box}
+html{scroll-padding-top:86px}
+body{margin:0;background:var(--paper);color:var(--foreground);font:16px/1.88 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+nav{position:sticky;top:0;z-index:10;background:#102f40;color:white}
+nav div{display:flex;align-items:center;gap:1.6rem;max-width:1080px;margin:auto;padding:12px 36px;font-size:14px}
+nav a{color:white;text-decoration:none;line-height:2}
+nav a:first-child{margin-right:auto;font-weight:650;letter-spacing:1px}
+nav a:hover{text-decoration:underline;text-underline-offset:6px}
+a{color:var(--teal);text-underline-offset:4px;text-decoration-thickness:1px}
+article{max-width:1080px;padding:50px clamp(30px,6vw,86px) 90px;margin:auto;background:white;overflow-wrap:anywhere}
+h1,h2,h3{line-height:1.45;letter-spacing:.008em}
+h1{font-size:clamp(25px,3.6vw,39px);margin:0 0 .4em}
+h1+p{font-size:14px;color:var(--muted-foreground);margin:0 0 25px}
+h2{margin:56px 0 20px;border-top:1px solid var(--line);padding:28px 0 0;font-size:clamp(22px,3vw,28px)}
+h3{margin:34px 0 10px;color:var(--teal);font-size:20px}
+p{margin:13px 0 17px}
+ul,ol{padding-left:1.45em}
+li{margin:6px 0}
+strong{color:#103246;font-weight:650}
+img{display:block;width:100%;height:auto;margin:20px auto}
+pre{padding:16px 24px;background:#143347;color:white;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:8px;line-height:1.55}
+code{font-family:Consolas,monospace;font-size:.92em}
+:not(pre)>code{padding:2px 5px;background:var(--pale);border-radius:3px;color:#0c5b60}
+.scroll{overflow-x:auto;margin:19px 0 24px}
+table{border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums;width:100%;white-space:nowrap}
+td,th{padding:9px 11px;border-bottom:1px solid var(--line);text-align:left}
+th{background:var(--pale);color:#084d53}
+tbody tr:hover{background:#f8fafa}
+td:has(img){width:50%;padding:0;white-space:normal}
+td img{margin:8px 0 0}
+.shortcut{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:24px 0 20px}
+.shortcut a{background:var(--pale);color:#124651;display:grid;gap:2px;padding:17px 22px;border-radius:8px;text-decoration:none;font-size:17px;font-weight:600}
+.shortcut a:hover{background:#e0efee}
+.shortcut small{font-size:13px;color:#326362;font-weight:400}
+.experiment{border:1px solid var(--line);padding:clamp(13px,3vw,32px);border-radius:12px;margin:22px auto;max-width:838px;line-height:1.55;background:#fff;break-inside:avoid}
+.experiment h3{margin:0;color:#164450;font-size:17px}
+.experiment .text-small{font-size:13px}
+.text-muted{color:var(--muted-foreground)}
+.tabular-nums{font-variant-numeric:tabular-nums}
+.form-label{font-weight:600}
+.form-select{max-width:100%;display:block;margin-top:6px;padding:9px;border:1px solid #87abaa;border-radius:6px;background:white;color:var(--foreground);font:inherit;font-size:14px}
+input{accent-color:var(--teal)}
+.form-range{display:block;width:100%;min-height:28px;cursor:ew-resize;margin:0}
+.form-check{display:flex;align-items:center;gap:8px;cursor:pointer}
+.form-check-input{height:17px;width:17px;margin:0}
+output{color:var(--teal);font-weight:600}
+:focus-visible{outline:3px solid var(--viz-series-2);outline-offset:4px}
+@media(max-width:690px){
+  body{font-size:15px}
+  article{padding:27px 17px 50px}
+  nav div{gap:12px;font-size:13px;padding:10px 15px}
+  nav a:first-child{letter-spacing:0}
+  .shortcut{grid-template-columns:1fr;gap:9px}
+  .shortcut a{padding:11px 14px;font-size:16px}
+  .experiment{margin-inline:-6px;font-size:14px}
+  .experiment h3{font-size:15px}
+  td,th{padding:7px 9px;font-size:13px}
+  table:has(img) thead{display:none}
+  table:has(img) td{display:block;width:100%}
+  .form-select{font-size:16px;width:100%}
+  h2{margin-top:35px;padding-top:20px}
+  .form-range,.form-check{min-height:40px}
+}
+@media print{
+  nav,.shortcut{display:none}
+  article{padding:0}
+  h2,h3{break-after:avoid}
+  body{background:white;font-size:10.5pt}
+  .scroll{overflow:visible}
+  table{font-size:8.5pt;white-space:normal}
+  td,th{padding:5px}
+  img,tr{break-inside:avoid}
+}
+</style>
+</head>
+<body id="top">
+<nav aria-label="快速定位"><div><a href="#top">BME1322</a><a href="#heat">热图叠加</a><a href="#edge">水平差分</a>__DISCUSSION__</div></nav>
+<article>
+__REPORT__
+</article>
+</body>
+</html>

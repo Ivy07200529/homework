@@ -180,6 +180,7 @@ def make_explanations(data=None, device="cuda", include_control=True):
             caption = f"#{idx}    true {row['truth']}    pred {label}   {prob.max():.1%}"
             triptych(output / f"{key}_{j+1}.png", images[idx], heat, caption, desc)
             row[key] = dict(pred=label, confidence=float(prob.max()),
+                            top=grid.argsort()[-5:][::-1].tolist(),
                             peak_rc=(np.array(divmod(int(grid.argmax()), 7)) + 1).tolist())
         rows.append(row)
     if include_control:
