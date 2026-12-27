@@ -4,14 +4,12 @@
 
 ## 安装
 
-以下命令以 Windows PowerShell 为例。交付版合入后，从仓库默认分支安装。已有本地仓库的成员可更新默认分支并进入 `project/`。
+以下命令以 Windows PowerShell 为例。从仓库默认分支安装。已有本地仓库的成员可更新默认分支并进入 `project/`。
 
 ```powershell
 git clone https://github.com/Ivy07200529/homework.git
 Set-Location homework/project
 ```
-
-在 PR 评审期间，可在新克隆的仓库中执行 `git switch --track origin/codex/agent-experiment` 切换到候选版本。
 
 项目用 Python 3.12 验证。已有 AI4Img 环境的成员直接激活它，新环境用 `conda create -n AI4Img python=3.12` 创建。激活环境后安装匹配的 torch 与 torchvision。已有兼容版本时可以沿用。 [PyTorch 安装说明](https://pytorch.org/get-started/locally/)
 

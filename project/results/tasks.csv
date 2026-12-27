@@ -1,0 +1,17 @@
+﻿task,album,type,output,requested,theme_hits,theme_total,constraints_met,constraints_total,diversity,usability,ap,cosine,review_count,reviewed_selected,seconds,outcome
+N1,nanjin,standard,4,4,4,4,1,1,5,5,6.6676,0.8492,30,0,81.00,通过
+N2,nanjin,standard,6,6,6,6,4,4,5,4,6.7224,0.6855,34,1,30.04,通过
+N3,nanjin,standard,4,4,,,2,2,5,5,7.0340,0.7589,0,0,2.24,通过
+NF,nanjin,challenge,0,8,,,,,,,,,0,0,11.30,拒绝
+B1,band,standard,4,4,4,4,1,1,4,3,5.7547,0.9017,39,0,58.26,通过
+B2,band,standard,5,5,5,5,4,4,5,5,5.8660,0.8597,63,0,148.74,通过
+B3,band,standard,3,3,3,3,2,2,5,5,6.0341,0.8573,62,0,43.55,通过
+BF,band,challenge,8,8,7,8,3,6,5,3,5.2053,0.8272,62,2,183.94,未通过
+T1,tonglu,standard,5,5,5,5,1,1,5,4,6.2065,0.7513,3,0,21.12,通过
+T2,tonglu,standard,6,6,6,6,4,4,5,5,6.2665,0.6788,15,4,65.36,通过
+T3,tonglu,standard,4,4,,,2,2,3,3,7.3344,0.9246,0,0,1.12,通过
+TF,tonglu,challenge,0,8,,,,,,,,,4,0,65.41,拒绝
+D1,daily,standard,4,4,4,4,1,1,5,5,6.2359,0.6935,0,0,8.87,通过
+D2,daily,standard,3,3,2,3,1,3,5,3,5.3538,0.7034,0,0,9.34,未通过
+D3,daily,standard,2,2,2,2,2,2,5,5,4.4043,0.7285,1,0,9.87,通过
+DF,daily,challenge,0,10,,,,,,,,,,,6.72,拒绝

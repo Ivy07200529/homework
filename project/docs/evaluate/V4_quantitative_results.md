@@ -77,4 +77,6 @@ V4 拒绝 NF、TF、DF，拒绝比例 3/4；两个基线均为 0/4。只有 DF �
 
 除首轮通过数外，各列使用最终结果。V4 的 N1、T2 由失败转为成功，D2 由成功转为失败。同一批任务用于提示词迭代和评估，部分相同照片与组合复用既有人工评分。样本较小，结果仅描述本次实验，不能单独归因于某条提示词。
 
-数据来源：[V4 记录](records.json)、[提示词](prompt.json)、桌面 PhotoCurator-V4-ratings.json、各任务 selection.json 及既有基线与版本汇总。
+数据来源：组内原始记录 `records.json`、`prompt.json`、桌面 PhotoCurator-V4-ratings.json、各任务 selection.json 及既有基线与版本汇总。
+
+仓库提供[逐题数据](../../results/tasks.csv)、[方法汇总](../../results/results.csv)、[任务输入](tasks.json)和[提示词说明](prompts.md)。原始运行日志保留在组内。

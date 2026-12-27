@@ -1,5 +1,7 @@
 # 人工智能课程作业
 
+**课程项目 [PhotoCurator](project/)** · [报告](project/report.md) · [演示视频](project/video.mp4) · [评估结果](project/results/)
+
 - [作业 0：我的个人协作工作流](ass0/README.md)
 - [作业 1：K 子棋游戏与对抗搜索](assignment1/report.md)
 - [作业 1：详细迭代记录](assignment1/iteration_details.md)

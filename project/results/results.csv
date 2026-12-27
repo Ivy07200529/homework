@@ -1,19 +1,4 @@
-﻿task,album,method,status,pool,selected,unique,hard_pass,orientation_match,date_match,detector_pairs,mean_ap,seconds,theme
-B1,band,random,ok,113,6,6,0,3,,0,5.224,0.0,
-B1,band,ap_top_k,ok,113,6,6,0,3,,1,6.029,0.0,
-B1,band,agent,ok,113,6,6,1,6,,0,5.931,4.801,
-B2,band,random,ok,113,6,6,,,,0,5.267,0.0,drummer
-B2,band,ap_top_k,ok,113,6,6,,,,1,6.029,0.0,drummer
-B2,band,agent,ok,113,6,6,,,,5,5.38,1.187,drummer
-D1,daily,random,ok,23,4,4,0,3,,0,5.246,0.0,
-D1,daily,ap_top_k,ok,23,4,4,0,1,,0,6.45,0.0,
-D1,daily,agent,ok,23,4,4,1,4,,0,6.292,0.318,
-D2,daily,random,ok,23,4,4,,,,0,5.658,0.0,city
-D2,daily,ap_top_k,ok,23,4,4,,,,0,6.45,0.0,city
-D2,daily,agent,ok,23,4,4,,,,0,6.035,20.72,city
-T1,tonglu,random,ok,96,6,6,0,,1,0,5.459,0.0,
-T1,tonglu,ap_top_k,ok,96,6,6,0,,0,1,7.261,0.0,
-T1,tonglu,agent,ok,96,6,6,1,,6,0,6.318,1.834,
-T2,tonglu,random,ok,96,6,6,,,,0,5.928,0.0,landscape
-T2,tonglu,ap_top_k,ok,96,6,6,,,,1,7.261,0.0,landscape
-T2,tonglu,agent,ok,96,6,6,,,,14,5.669,1.192,landscape
+﻿method,tasks_passed,tasks_total,count_passed,count_total,constraints_met,constraints_total,theme_hits,theme_total,diversity,usability,mean_ap,mean_cosine
+AP top-k,5,12,12,12,20,27,30,42,4.00,2.75,6.7318,0.7519
+CLIP top-k,6,12,12,12,21,27,35,42,3.50,2.83,5.7769,0.8051
+PhotoCurator V4,11,12,12,12,25,27,41,42,4.75,4.33,6.1567,0.7827
