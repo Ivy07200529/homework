@@ -9,6 +9,7 @@ from sklearn.metrics import f1_score
 
 from data import CLASSES, HERE, RUNS, read_split
 from plots import NAMES
+from ablations import repeats
 
 
 def table(header, rows):
@@ -77,6 +78,11 @@ def make_tables(m, attrs, path):
                            [row+[pm([r["accepted_mel_at80"] for r in groups[k]], 1),
                                  pm([r["missed_mel_at80"] for r in groups[k]], 1)]
                             for k, row in zip(NAMES, scores(["coverage_lt10", "risk_at80"]))])
+    tables["referral"] = table(["模型", "覆盖 60% 时的风险", "覆盖 80% 时保留且判 mel", "共转诊数", "转诊后仍漏判"],
+                              [[label, pm([r["risk_at60"] for r in groups[key]]),
+                                *[pm([r[f] for r in groups[key]], 1) for f in
+                                  ("positive_at80", "referrals_at80", "missed_mel_at80")]]
+                               for key, label in NAMES.items()])
     tables["size"] = table(["比例", "图像数", *NAMES.values()], [
         [f"{pct}%", round(7007*pct/100),
          *[format(m[k+suffix]["macro_f1"], ".4f") for k in NAMES]]
@@ -87,6 +93,20 @@ def make_tables(m, attrs, path):
     tables["controls"] = table(["种子 0", "参数量", "Acc", "Macro-F1", "mel 召回"], [
         [label, f"{m[k]['params']:,}", f"{m[k]['acc']:.4f}", f"{m[k]['macro_f1']:.4f}",
          f"{m[k]['per_class_recall'][4]:.4f}"] for label, k in variants])
+    def trio(key):
+        return [m[k] for k in repeats(key)] if not key.endswith("_s0") else groups[key[:3]]
+
+    tables["size_mean"] = table(["比例", *NAMES.values()], [
+        [f"{pct}%", *[pm([v["macro_f1"] for v in trio(key + suffix)]) for key in NAMES]]
+        for pct, suffix in [(10, "_n10"), (25, "_n25"), (50, "_n50"), (100, "_s0")]])
+    rows = []
+    for label, key in variants:
+        jobs = trio(key)
+        delta = [r["macro_f1"] - b["macro_f1"] for r, b in zip(jobs, groups[key[:3]])]
+        rows.append([label, pm([r["acc"] for r in jobs]), pm([r["macro_f1"] for r in jobs]),
+                     pm([r["per_class_recall"][4] for r in jobs]),
+                     "基线" if key.endswith("_s0") else " / ".join(f"{x:+.4f}" for x in delta)])
+    tables["controls_mean"] = table(["三种子", "Acc", "Macro-F1", "mel 召回", "相对基线 ΔF1（0 / 1 / 2）"], rows)
     with np.load(RUNS / "cnn_border/test_predictions.npz") as d:
         hit = d["probabilities"].argmax(1) == test_labels
     baseline_hit = majority == test_labels
@@ -104,10 +124,20 @@ def make_tables(m, attrs, path):
     return tables
 
 
-def refresh_report(metrics, cases, path):
+def refresh_report(metrics, cases, path, update=False):
+    contents = make_tables(metrics, cases, path)
+    if not update:
+        # Never pair predictions from a new device with the submitted case commentary.
+        sections = ["# Reproduction", "Numerical results for this run. See figures/ for the plots."]
+        for key, body in contents.items():
+            sections.extend(["## " + key.replace("_", " "), body])
+        for fig in sorted((HERE / "figures").glob("*.png")):
+            sections.append(f"![{fig.stem}](figures/{fig.name})")
+        (HERE / "results.md").write_text("\n\n".join(sections) + "\n", encoding="utf-8")
+        return
     target = HERE / "report.md"
     text = target.read_text(encoding="utf-8")
-    for key, body in make_tables(metrics, cases, path).items():
+    for key, body in contents.items():
         start, end = f"<!-- BEGIN {key} -->", f"<!-- END {key} -->"
         new = start + "\n\n" + body + "\n\n" + end
         text, count = re.subn(re.escape(start) + ".*?" + re.escape(end),

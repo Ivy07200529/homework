@@ -7,6 +7,7 @@ from matplotlib.ticker import PercentFormatter
 import numpy as np
 
 from data import HERE, RUNS, CLASSES, read_split
+from ablations import repeats
 from infer import risk_curve
 
 NAMES = {"mlp": "MLP", "cnn": "CNN", "vit": "ViT"}
@@ -133,16 +134,20 @@ def risk_plot():
 
 
 def size_curve(metrics):
-    fig, ax = plt.subplots(figsize=(8.6, 3.8), layout="constrained")
+    fig, axes = plt.subplots(1, 2, figsize=(11, 3.9), sharey=True, layout="constrained")
+    xs = [10, 25, 50, 100]
     for key in NAMES:
-        xs = [10, 25, 50, 100]
-        ys = [metrics[f"{key}_n{p}"]["macro_f1"] for p in xs[:3]]
-        ys.append(metrics[f"{key}_s0"]["macro_f1"])
-        ax.plot(xs, ys, "o-", ms=6, label=NAMES[key], color=COLORS[key])
-        ax.text(102, ys[-1], NAMES[key], color=COLORS[key], va="center", weight="bold")
-    ax.set(xlim=(6, 111), ylim=(.26, .59), xticks=xs, xticklabels=[f"{x}%" for x in xs],
-           xlabel="Fraction of training split   /   seed 0", ylabel="Test macro-F1")
-    ax.grid(axis="y")
+        series = [repeats(f"{key}_n{p}") for p in xs[:3]] + [[f"{key}_s{s}" for s in range(3)]]
+        ys = np.array([[metrics[k]["macro_f1"] for k in keys] for keys in series])
+        axes[0].plot(xs, ys[:, 0], "o-", ms=5, label=NAMES[key], color=COLORS[key])
+        axes[1].errorbar(xs, ys.mean(1), yerr=ys.std(1), fmt="o-", capsize=4,
+                         ms=5, color=COLORS[key], label=NAMES[key])
+    for ax, label in zip(axes, ["Seed 0", "Seeds 0, 1, 2   /   mean ± SD"]):
+        ax.set(xticks=xs, xticklabels=[f"{x}%" for x in xs], xlabel="Fraction of training split")
+        ax.set_title(label, loc="left")
+        ax.grid(axis="y")
+        ax.legend(loc="lower right")
+    axes[0].set_ylabel("Test macro-F1")
     save(fig, "data_size")
 
 

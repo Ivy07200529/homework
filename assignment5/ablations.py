@@ -14,7 +14,16 @@ def plan():
     runs["vit_nopos"] = ("vit", 0, 100, "full", {"position": False})
     for mode in ("border", "center"):
         runs[f"cnn_{mode}"] = ("cnn", 0, 100, mode, {})
+    # Preserve all seed-0 filenames and add matched repetitions of each control.
+    controls = {key: value for key, value in runs.items() if "_s" not in key}
+    for seed in (1, 2):
+        for key, (model, _, fraction, mask, options) in controls.items():
+            runs[f"{key}_r{seed}"] = (model, seed, fraction, mask, options)
     return runs
+
+
+def repeats(key):
+    return [key, key + "_r1", key + "_r2"]
 
 
 def subset(percent, size=7007):

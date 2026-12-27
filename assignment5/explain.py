@@ -81,12 +81,13 @@ def paired_indices(cnn, vit, y):
     chosen = []
     for mask, classes in [(high, [5, 4]), (low, [1, 4]), (wrong, [4, 3])]:
         for label in classes:
-            indices = np.flatnonzero(mask & (y == label))
+            indices = np.setdiff1d(np.flatnonzero(mask & (y == label)), chosen)
             if not len(indices):
                 indices = np.setdiff1d(np.flatnonzero(mask), chosen)
             if not len(indices):
                 raise ValueError("Insufficient paired examples for this confidence stratum")
             chosen.append(int(indices[0]))
+    assert len(set(chosen)) == 6
     return chosen
 
 

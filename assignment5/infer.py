@@ -97,6 +97,9 @@ def evaluate(prob, y, classes):
                 mel_specificity=float((~detect[~positives]).mean()),
                 ece=ece, bins=bins, mean_confidence=float(prob.max(1).mean()),
                 coverage_lt10=float(coverage[risk < .10].max(initial=0)),
+                risk_at60=float(risk[int(.6 * len(y)) - 1]),
+                positive_at80=int((pred[accepted] == mel).sum()),
+                referrals_at80=int(len(y)-k + (pred[accepted] == mel).sum()),
                 risk_at80=float(risk[k - 1]), accepted_mel_at80=len(accepted_mel),
                 missed_mel_at80=int((pred[accepted_mel] != mel).sum()))
 
