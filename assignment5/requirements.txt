@@ -1,0 +1,10 @@
+# Python 3.12.7. Tested CUDA 12.8 wheels on the training machine:
+# torch==2.12.0.dev20260408+cu128, torchvision==0.27.0.dev20260407+cu128
+# Accept a matching stable PyTorch/torchvision pair if the nightly has expired.
+torch>=2.9.1,<2.13
+torchvision>=0.24.1,<0.28
+numpy==1.26.4
+scikit-learn==1.5.1
+scipy==1.13.1
+matplotlib==3.9.2
+Pillow==10.4.0

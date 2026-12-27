@@ -1,0 +1,153 @@
+{
+  "checks": {
+    "relu_max_error": 0.0,
+    "gradient_max_error": 0.0,
+    "reconstruction_max_error": 1.7763568394002505e-15,
+    "negative_cells": 36,
+    "zero_min": 0.031114730447288335,
+    "zero_max": 0.0547933380423173,
+    "zero_std": 0.005902924895363461,
+    "zero_class": "nv",
+    "replicate_std": 0.0,
+    "replicate_class": "nv",
+    "sample_mean_range": 0.07145153674109721,
+    "rollout_row_error": 2.220446049250313e-16,
+    "zero_pe_row_error": 2.220446049250313e-16,
+    "learned_permutation_error": 0.06243338576434537,
+    "frozen_zero_permutation_error": 4.85722573273506e-17
+  },
+  "cases": [
+    {
+      "index": 0,
+      "truth": "nv",
+      "correlation": 0.34766596043024833,
+      "top5_overlap": 1,
+      "cnn": {
+        "pred": "nv",
+        "confidence": 0.8326989859407353,
+        "peak_rc": [
+          3,
+          5
+        ]
+      },
+      "vit": {
+        "pred": "nv",
+        "confidence": 0.8320987826838284,
+        "peak_rc": [
+          4,
+          4
+        ]
+      }
+    },
+    {
+      "index": 276,
+      "truth": "mel",
+      "correlation": 0.4398027817028495,
+      "top5_overlap": 2,
+      "cnn": {
+        "pred": "mel",
+        "confidence": 0.8842117562168967,
+        "peak_rc": [
+          5,
+          3
+        ]
+      },
+      "vit": {
+        "pred": "mel",
+        "confidence": 0.8089037145425859,
+        "peak_rc": [
+          5,
+          3
+        ]
+      }
+    },
+    {
+      "index": 161,
+      "truth": "bcc",
+      "correlation": 0.24143186776664355,
+      "top5_overlap": 0,
+      "cnn": {
+        "pred": "bcc",
+        "confidence": 0.35257994185113833,
+        "peak_rc": [
+          2,
+          3
+        ]
+      },
+      "vit": {
+        "pred": "bcc",
+        "confidence": 0.3024269278898809,
+        "peak_rc": [
+          5,
+          4
+        ]
+      }
+    },
+    {
+      "index": 177,
+      "truth": "mel",
+      "correlation": 0.19413610279142868,
+      "top5_overlap": 1,
+      "cnn": {
+        "pred": "mel",
+        "confidence": 0.4817776157494619,
+        "peak_rc": [
+          2,
+          3
+        ]
+      },
+      "vit": {
+        "pred": "mel",
+        "confidence": 0.42277816796536777,
+        "peak_rc": [
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "truth": "mel",
+      "correlation": 0.19824006044349943,
+      "top5_overlap": 1,
+      "cnn": {
+        "pred": "bkl",
+        "confidence": 0.5706117707062391,
+        "peak_rc": [
+          5,
+          5
+        ]
+      },
+      "vit": {
+        "pred": "bkl",
+        "confidence": 0.5066630864773507,
+        "peak_rc": [
+          4,
+          5
+        ]
+      }
+    },
+    {
+      "index": 56,
+      "truth": "df",
+      "correlation": 0.2095799935016773,
+      "top5_overlap": 1,
+      "cnn": {
+        "pred": "nv",
+        "confidence": 0.45968009672891874,
+        "peak_rc": [
+          2,
+          4
+        ]
+      },
+      "vit": {
+        "pred": "nv",
+        "confidence": 0.45958709342221216,
+        "peak_rc": [
+          7,
+          1
+        ]
+      }
+    }
+  ]
+}
