@@ -1,4 +1,4 @@
-"""Read-only checks. Use --data dermamnist_28.npz for labels, --local for runs/."""
+"""Read-only checks of the submission or a separate --reproduced run."""
 import argparse
 import hashlib
 import json
@@ -59,6 +59,17 @@ def probabilities(name, m, p, y):
         match(roc_auc_score(y == 4, p[:, 4]), m["auc_mel"], name)
         bins = np.digitize(conf, np.linspace(0, 1, 16), right=True)
         match(np.abs(np.bincount(bins, (y == pred) - conf)).sum()/len(y), m["ece"], name)
+        # Rebuild the referral decision per image, breaking confidence ties by index.
+        accepted = np.zeros(len(y), dtype=bool)
+        order = np.lexsort((np.arange(len(y)), -conf))
+        accepted[order[:4 * len(y) // 5]] = True
+        mel = CLASSES.index("mel")
+        referred = ~accepted | (pred == mel)
+        match(referred.sum(), m["referrals_at80"], name + " referrals at 80%")
+        match(((y == mel) & ~referred).sum(), m["missed_mel_at80"], name + " missed mel at 80%")
+        match(((y == mel) & accepted).sum(), m["accepted_mel_at80"], name + " accepted mel at 80%")
+        match(((pred == mel) & accepted).sum(), m["positive_at80"], name + " positive at 80%")
+        match((pred[accepted] != y[accepted]).mean(), m["risk_at80"], name + " risk at 80%")
 
 
 def check_local(name, m, y):
@@ -83,11 +94,39 @@ def check_local(name, m, y):
         probabilities(name, m, arr["probabilities"], arr["targets"])
 
 
-def check_report(metrics):
-    report = (ROOT / "report.md").read_text(encoding="utf-8")
+def check_overlap(folder, report, local):
+    results = read(folder / "figures/probe.json")["top5"]
+    check(set(results) == {"0", "1", "2"}, "Expected all three seeds in top-five comparison")
+    for seed, rows in results.items():
+        full, correct = rows["all"], rows["both_correct"]
+        hist = np.array(full["overlap_counts_0_to_5"])
+        restricted = np.array(correct["overlap_counts_0_to_5"])
+        check(hist.shape == restricted.shape == (6,) and (hist >= restricted).all()
+              and (restricted >= 0).all(), "Invalid overlap distribution")
+        check(hist.sum() == full["n"] == 2005 and restricted.sum() == correct["n"],
+              "Invalid number of paired heatmaps")
+        match(hist @ np.arange(6) / full["n"], full["same_image"], "Mean overlap")
+        for row in (full, correct):
+            check(row["overlap_counts_0_to_5"][0] == row["zero"], "Zero-overlap count")
+            if row["n"]:
+                check(f"{row['zero']}/{row['n']}（{row['zero']/row['n']:.1%}）" in report,
+                      "Stale overlap table")
+        if local:
+            # Count every jointly correct prediction, even if its class has
+            # only one such image and cannot form a within-subgroup pair.
+            both = np.ones(2005, dtype=bool)
+            for key in ("cnn", "vit"):
+                with np.load(ROOT / "runs" / f"{key}_s{seed}" / "test_predictions.npz") as data:
+                    both &= data["probabilities"].argmax(1) == data["targets"]
+            check(both.sum() == correct["n"], f"Incorrect joint denominator for seed {seed}")
+
+
+def check_report(metrics, report_file, local):
+    folder = report_file.parent
+    report = report_file.read_text(encoding="utf-8")
     for link in re.findall(r"\]\(([^)]+)\)", report):
         if not link.startswith(("https://", "http://", "#")):
-            check((ROOT / link.split("#")[0]).is_file(), link)
+            check((folder / link.split("#")[0]).is_file(), link)
     figures = set(re.findall(r"!\[[^\]]*\]\(([^)]+\.png)\)", report))
     check(len(figures) >= 19 and report.count("（通过）") >= 9, "Missing figures or reference rows")
     for k in REFERENCE:
@@ -95,21 +134,34 @@ def check_report(metrics):
             m = metrics[f"{k}_s{s}"]
             check(f"{m['acc']:.4f} / {m['macro_f1']:.4f}" in report, f"Stale report: {k} seed {s}")
     for file in figures:
-        raw = (ROOT / file).read_bytes()
+        raw = (folder / file).read_bytes()
         check(raw.startswith(b"\x89PNG\r\n\x1a\n") and raw[-8:-4] == b"IEND", file)
-    cases = read(ROOT / "figures/attribution.json")["cases"]
+    cases = read(folder / "figures/attribution.json")["cases"]
     check(len({c["index"] for c in cases}) == 6, "Expected six distinct paired cases")
+    check_overlap(folder, report, local)
     return len(figures)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", type=Path, help="Official NPZ or assignment5-data directory")
+    parser.add_argument("--data", nargs="?", type=Path, const=True, metavar="PATH",
+                        help="Use official labels and scores. Omit PATH to locate the course data, "
+                             "or supply the NPZ or assignment5-data directory.")
+    parser.add_argument("--reproduced", action="store_true",
+                        help="Check runs/reproduced/preds and results.md from main.py --stage all")
     parser.add_argument("--local", action="store_true", help="Audit local logs, predictions and weights")
     args = parser.parse_args()
+    output = ROOT / "runs" / "reproduced" if args.reproduced else ROOT
+    report_file = output / ("results.md" if args.reproduced else "report.md")
+    if args.reproduced and not (report_file.is_file() and (output / "preds/metrics.json").is_file()):
+        parser.error("Incomplete runs/reproduced output. Run python main.py --stage all first.")
     y, ref = None, REFERENCE
-    if args.data:
-        path = args.data / "dermamnist_28.npz" if args.data.is_dir() else args.data
+    if args.data is not None:
+        if args.data is True:
+            from data import data_path
+            path = data_path()
+        else:
+            path = args.data / "dermamnist_28.npz" if args.data.is_dir() else args.data
         with np.load(path) as data:
             labels = [data[s + "_labels"].ravel() for s in ("train", "val", "test")]
         digest = hashlib.sha256(b"".join(a.tobytes() for a in labels)).hexdigest()
@@ -118,7 +170,7 @@ def main():
         scores = read(path.with_name("baseline_scores.json"))
         ref = {k: [(v["acc"], v["macro_f1"]) for v in (scores[k]["seeds"][str(i)] for i in range(3))]
                for k in REFERENCE}
-    metrics = read(ROOT / "preds/metrics.json")
+    metrics = read(output / "preds/metrics.json")
     main_runs = {f"{k}_s{i}" for k in ref for i in range(3)}
     extra = {"mlp_wide", "vit_nopos", "cnn_border", "cnn_center"}
     extra.update(f"{k}_n{p}" for k in ref for p in (10, 25, 50))
@@ -133,7 +185,7 @@ def main():
         if args.local:
             check_local(name, m, y)
     for name in ("cnn_s0", "vit_s0"):
-        file = ROOT / "preds" / (name + ".csv")
+        file = output / "preds" / (name + ".csv")
         check(hashlib.sha256(file.read_bytes()).hexdigest() == metrics[name]["csv_sha256"], name)
         header = ["index", *["prob_" + c for c in CLASSES], "pred", "confidence"]
         check(file.read_text(encoding="utf-8").splitlines()[0] == ",".join(header), name)
@@ -142,8 +194,9 @@ def main():
         p = a[:, 1:8]
         match(a[:, [0, 8, 9]], np.column_stack((np.arange(2005), p.argmax(1), p.max(1))), name)
         probabilities(name, metrics[name], p, y)
-    print(f"PASS: 9/9 reference checks, {len(metrics)} jobs, 2 CSVs, {check_report(metrics)} figures, "
-          f"official labels={y is not None}, local runs={args.local}")
+    figures = check_report(metrics, report_file, args.local)
+    print(f"PASS: 9/9 reference checks, {len(metrics)} jobs, 2 CSVs, {figures} figures, "
+          f"official labels={y is not None}, local runs={args.local}, report={report_file.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

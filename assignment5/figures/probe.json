@@ -6,6 +6,92 @@
   "mask": "5 of 49 patches, normalized input set to zero",
   "delta": "original predicted logit minus masked logit of the same class",
   "ci95": "paired image bootstrap percentile interval for hot minus random mean",
+  "top5": {
+    "0": {
+      "all": {
+        "n": 2005,
+        "zero": 811,
+        "overlap_counts_0_to_5": [
+          811,
+          549,
+          377,
+          216,
+          47,
+          5
+        ],
+        "same_image": 1.0793017456359102,
+        "different_image": 0.8912144043973237
+      },
+      "both_correct": {
+        "n": 1428,
+        "zero": 536,
+        "overlap_counts_0_to_5": [
+          536,
+          392,
+          278,
+          178,
+          40,
+          4
+        ]
+      }
+    },
+    "1": {
+      "all": {
+        "n": 2005,
+        "zero": 988,
+        "overlap_counts_0_to_5": [
+          988,
+          625,
+          274,
+          97,
+          19,
+          2
+        ],
+        "same_image": 0.773067331670823,
+        "different_image": 0.7970821516771928
+      },
+      "both_correct": {
+        "n": 1434,
+        "zero": 713,
+        "overlap_counts_0_to_5": [
+          713,
+          456,
+          189,
+          61,
+          14,
+          1
+        ]
+      }
+    },
+    "2": {
+      "all": {
+        "n": 2005,
+        "zero": 839,
+        "overlap_counts_0_to_5": [
+          839,
+          628,
+          348,
+          150,
+          40,
+          0
+        ],
+        "same_image": 0.9645885286783042,
+        "different_image": 0.7984743719127572
+      },
+      "both_correct": {
+        "n": 1445,
+        "zero": 578,
+        "overlap_counts_0_to_5": [
+          578,
+          439,
+          266,
+          131,
+          31,
+          0
+        ]
+      }
+    }
+  },
   "cnn": {
     "all": {
       "n": 2005,

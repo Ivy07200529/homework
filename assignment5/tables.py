@@ -83,6 +83,20 @@ def make_tables(m, attrs, path):
                                 *[pm([r[f] for r in groups[key]], 1) for f in
                                   ("positive_at80", "referrals_at80", "missed_mel_at80")]]
                                for key, label in NAMES.items()])
+    mel = CLASSES.index("mel")
+    rows = []
+    for k, label in NAMES.items():
+        # Count the union only once. Predicted mel may also have low confidence.
+        cm = np.array([r["confusion"] for r in groups[k]])
+        baseline = cm[:, :, mel].sum(1)
+        extra = np.array([r["referrals_at80"] for r in groups[k]]) - baseline
+        found = cm[:, mel, mel]
+        gain = counts[2][mel] - np.array([r["missed_mel_at80"] for r in groups[k]]) - found
+        assert np.all((gain >= 0) & (gain <= extra))
+        rows.append([label, pm(baseline, 1), pm(found, 1), pm(extra, 1), pm(gain, 1),
+                     f"{extra.sum()/gain.sum():.2f}" if gain.sum() else "—"])
+    tables["extra_review"] = table(["模型", "原复查数", "原检出 mel", "新增复查", "多检出 mel",
+                                    "每多检出 1 张需新增复查"], rows)
     tables["size"] = table(["比例", "图像数", *NAMES.values()], [
         [f"{pct}%", round(7007*pct/100),
          *[format(m[k+suffix]["macro_f1"], ".4f") for k in NAMES]]
@@ -112,7 +126,7 @@ def make_tables(m, attrs, path):
     baseline_hit = majority == test_labels
     wins, losses = int((hit & ~baseline_hit).sum()), int((~hit & baseline_hit).sum())
     p = binomtest(wins, wins + losses).pvalue if wins + losses else 1.
-    tables["paired"] = (f"相对恒预测 nv，仅边框 CNN 纠正了 {wins} 张，也把 {losses} 张原本正确的图判错。"
+    tables["paired"] = (f"种子 0 下，相对恒预测 nv，仅边框 CNN 纠正了 {wins} 张，也把 {losses} 张原本正确的图判错。"
                         f"以图像为独立单位做双侧精确 McNemar 检验，p = {p:.2e}。")
     rows = []
     for case in attrs["cases"]:
@@ -121,6 +135,15 @@ def make_tables(m, attrs, path):
                      *[f"{case[k]['pred']} · {case[k]['confidence']:.1%}" for k in ("cnn", "vit")],
                      f"{corr:.3f}" if corr is not None else "常数图", f"{case['top5_overlap']}/5"])
     tables["cases"] = table(["测试下标", "真值", "CNN", "ViT", "49 格相关系数", "最热 5 格重合"], rows)
+    overlap = json.loads((HERE / "figures/probe.json").read_text(encoding="utf-8"))["top5"]
+    rows = []
+    for seed, result in overlap.items():
+        stats, correct = result["all"], result["both_correct"]
+        zero = f"{correct['zero']}/{correct['n']}（{correct['zero']/correct['n']:.1%}）" if correct["n"] else "—"
+        rows.append([seed, f"{stats['same_image']:.3f}", f"{stats['different_image']:.3f}",
+                     f"{stats['zero']}/{stats['n']}（{stats['zero']/stats['n']:.1%}）", zero])
+    tables["overlap"] = table(["种子", "同图平均重合格数", "同类异图平均重合格数", "同图零重合",
+                               "两者均答对时零重合"], rows)
     return tables
 
 
